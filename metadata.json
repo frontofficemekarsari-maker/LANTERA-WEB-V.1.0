@@ -1,0 +1,6 @@
+{
+  "name": "LANTERA Kelurahan Mekarsari",
+  "description": "Layanan Administrasi Terpadu Kelurahan Mekarsari berbasis online untuk pengajuan surat keterangan mandiri, verifikasi berjenjang RT/RW/Front Office/Supervisor, pelacakan status real-time, notifikasi WhatsApp, dan arsip otomatis PDF ke Google Drive.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

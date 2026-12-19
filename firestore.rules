@@ -1,0 +1,176 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Primitive Hardened Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'front.officemekarsari@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidLetterCode(code) {
+      return code in ['F.07', 'F.09', 'F.11', 'F.13', 'F.19', 'F.20', 'F.22', 'F.23', 'F.24', 'F.27', 'F.28', 'F.38'];
+    }
+
+    function isValidStatus(status) {
+      return status in [
+        'SUBMITTED_TO_RT',
+        'REJECTED_BY_RT',
+        'SUBMITTED_TO_RW',
+        'REJECTED_BY_RW',
+        'SUBMITTED_TO_FO',
+        'REJECTED_BY_FO',
+        'SUBMITTED_TO_SUPERVISOR',
+        'REJECTED_BY_SUPERVISOR',
+        'READY_TO_PRINT',
+        'COMPLETED'
+      ];
+    }
+
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['email', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'createdAt']) &&
+        data.email is string && data.email.size() <= 160 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'phone', 'rt', 'rw', 'lingkungan', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.email is string && data.email.size() <= 160 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+        (!('rt' in data) || (data.rt is string && data.rt.size() <= 5)) &&
+        (!('rw' in data) || (data.rw is string && data.rw.size() <= 5)) &&
+        (!('lingkungan' in data) || (data.lingkungan is string && data.lingkungan.size() <= 80)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidApplication(data) {
+      return data.keys().hasAll([
+          'id', 'ticketNumber', 'letterCode', 'letterTitle',
+          'applicantUid', 'applicantName', 'rt', 'rw', 'lingkungan',
+          'status', 'source', 'declarationAccepted', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ticketNumber', 'letterCode', 'letterTitle',
+          'applicantUid', 'applicantName', 'applicantPhone',
+          'rt', 'rw', 'lingkungan', 'status', 'source',
+          'declarationAccepted', 'drivePdfUrl', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.ticketNumber is string && data.ticketNumber.size() >= 3 && data.ticketNumber.size() <= 40 &&
+        isValidLetterCode(data.letterCode) &&
+        data.letterTitle is string && data.letterTitle.size() >= 3 && data.letterTitle.size() <= 120 &&
+        isValidId(data.applicantUid) &&
+        data.applicantName is string && data.applicantName.size() >= 1 && data.applicantName.size() <= 120 &&
+        (!('applicantPhone' in data) || (data.applicantPhone is string && data.applicantPhone.size() <= 30)) &&
+        data.rt is string && data.rt.size() >= 1 && data.rt.size() <= 5 &&
+        data.rw is string && data.rw.size() >= 1 && data.rw.size() <= 5 &&
+        data.lingkungan is string && data.lingkungan.size() >= 1 && data.lingkungan.size() <= 80 &&
+        isValidStatus(data.status) &&
+        data.source in ['WARGA', 'FRONT_OFFICE'] &&
+        data.declarationAccepted == true &&
+        (!('drivePdfUrl' in data) || (data.drivePdfUrl is string && data.drivePdfUrl.size() <= 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 3. Admins Registry
+    match /admins/{adminUid} {
+      allow get: if isVerified() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(adminUid) && isValidAdminMarker(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(adminUid) && isValidAdminMarker(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(adminUid);
+    }
+
+    // 4. Citizen User Profiles (PII isolated to owner or admin)
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() && isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        (
+          (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'rt', 'rw', 'lingkungan', 'updatedAt'])) ||
+          isAdmin()
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 5. Letter Applications
+    match /applications/{applicationId} {
+      allow get: if isVerified() && isValidId(applicationId) && (existing().applicantUid == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.applicantUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() && isValidId(applicationId) &&
+        isValidApplication(incoming()) &&
+        incoming().id == applicationId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (incoming().applicantUid == request.auth.uid &&
+            incoming().source == 'WARGA' &&
+            incoming().status == 'SUBMITTED_TO_RT') ||
+          isAdmin()
+        );
+
+      allow update: if isVerified() && isValidId(applicationId) &&
+        isValidApplication(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().applicantUid == existing().applicantUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Tier 1: Admin can update status, drivePdfUrl, or corrections
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'drivePdfUrl', 'letterTitle', 'applicantName', 'applicantPhone', 'rt', 'rw', 'lingkungan', 'updatedAt'
+          ])) ||
+          // Tier 2: Owner citizen can only resubmit when rejected
+          (existing().applicantUid == request.auth.uid &&
+            existing().status in ['REJECTED_BY_RT', 'REJECTED_BY_RW', 'REJECTED_BY_FO', 'REJECTED_BY_SUPERVISOR'] &&
+            incoming().status == 'SUBMITTED_TO_RT' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'applicantName', 'applicantPhone', 'rt', 'rw', 'lingkungan', 'declarationAccepted', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isAdmin() && isValidId(applicationId);
+    }
+  }
+}

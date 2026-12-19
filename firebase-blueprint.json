@@ -1,0 +1,176 @@
+{
+  "entities": {
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Marker document granting administrative privileges to a verified Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public profile metadata for a Google-authenticated citizen (Warga).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "rt": {
+          "type": "string",
+          "maxLength": 5
+        },
+        "rw": {
+          "type": "string",
+          "maxLength": 5
+        },
+        "lingkungan": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "updatedAt"]
+    },
+    "LetterApplication": {
+      "title": "LetterApplication",
+      "description": "Compact metadata record for an official letter application submitted via LANTERA Kelurahan Mekarsari.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ticketNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "letterCode": {
+          "type": "string",
+          "enum": ["F.07", "F.09", "F.11", "F.13", "F.19", "F.20", "F.22", "F.23", "F.24", "F.27", "F.28", "F.38"]
+        },
+        "letterTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "applicantUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "applicantName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "applicantPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "rt": {
+          "type": "string",
+          "maxLength": 5
+        },
+        "rw": {
+          "type": "string",
+          "maxLength": 5
+        },
+        "lingkungan": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "SUBMITTED_TO_RT",
+            "REJECTED_BY_RT",
+            "SUBMITTED_TO_RW",
+            "REJECTED_BY_RW",
+            "SUBMITTED_TO_FO",
+            "REJECTED_BY_FO",
+            "SUBMITTED_TO_SUPERVISOR",
+            "REJECTED_BY_SUPERVISOR",
+            "READY_TO_PRINT",
+            "COMPLETED"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "enum": ["WARGA", "FRONT_OFFICE"]
+        },
+        "declarationAccepted": {
+          "type": "boolean"
+        },
+        "drivePdfUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ticketNumber",
+        "letterCode",
+        "letterTitle",
+        "applicantUid",
+        "applicantName",
+        "rt",
+        "rw",
+        "lingkungan",
+        "status",
+        "source",
+        "declarationAccepted",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Protected registry of verified admin UIDs."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private citizen profile isolated strictly to owner or admin."
+    },
+    "/applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/LetterApplication" },
+      "description": "Letter application compact records synchronized with LANTERA backend."
+    }
+  }
+}

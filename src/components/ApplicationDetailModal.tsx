@@ -1,0 +1,809 @@
+import React, { useState } from 'react';
+import {
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  FileText,
+  HardDriveUpload,
+  MessageCircle,
+  Printer,
+  ShieldAlert,
+  Trash2,
+  X,
+  XCircle,
+} from 'lucide-react';
+import {
+  ATTACHMENT_LABELS,
+  buildStatusWhatsAppMessage,
+  buildWhatsAppLink,
+  formatDateTimeId,
+  ROLE_LABELS,
+  RT_DECLARATION_TEXT,
+  RW_DECLARATION_TEXT,
+  SIGNATORIES,
+  SIGNATORY_LIST,
+  STATUS_LABELS,
+} from '../constants/lantera';
+import { api } from '../lib/api';
+import { getGoogleDriveAccessToken, updateApplicationDriveLinkInFirestore } from '../lib/firebase';
+import { archiveMergedPdfToGoogleDrive } from '../lib/googleDrive';
+import { generateMergedArchivePdf, triggerPdfDownload } from '../lib/pdfGenerator';
+import type {
+  ApplicationStatus,
+  LetterApplication,
+  SessionUser,
+  SignatoryId,
+} from '../types/lantera';
+import { OfficialLetterPreview } from './OfficialLetterPreview';
+
+interface ApplicationDetailModalProps {
+  application: LetterApplication;
+  user: SessionUser;
+  supervisors: { username: string; displayName: string; signatoryId?: SignatoryId }[];
+  onClose: () => void;
+  onUpdated: (app: LetterApplication) => void;
+  onDeleted: (id: string) => void;
+  onRequestResubmit: (app: LetterApplication) => void;
+  onConnectGoogle: () => Promise<void>;
+}
+
+const WORKFLOW_STEPS = [
+  'Pengajuan',
+  'Verifikasi RT',
+  'Verifikasi RW',
+  'Front Office',
+  'Supervisor',
+  'Siap Cetak',
+];
+
+export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
+  application,
+  user,
+  supervisors,
+  onClose,
+  onUpdated,
+  onDeleted,
+  onRequestResubmit,
+  onConnectGoogle,
+}) => {
+  const [activeTab, setActiveTab] = useState<'DETAIL' | 'SURAT'>('DETAIL');
+  const [declarationChecked, setDeclarationChecked] = useState(false);
+  const [actionNote, setActionNote] = useState('');
+  const [chosenSignatory, setChosenSignatory] = useState<SignatoryId>(
+    application.assignedSignatoryId || 'LURAH'
+  );
+  const [chosenSupervisor, setChosenSupervisor] = useState(
+    application.assignedSupervisorUsername || ''
+  );
+
+  const [bypassOpen, setBypassOpen] = useState(false);
+  const [bypassTarget, setBypassTarget] = useState<ApplicationStatus>('SUBMITTED_TO_FO');
+  const [bypassReason, setBypassReason] = useState('');
+
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const statusInfo = STATUS_LABELS[application.status];
+  const signatoryInfo = SIGNATORIES[application.assignedSignatoryId] || SIGNATORIES.LURAH;
+
+  const canVerifyAsRt =
+    user.role === 'KETUA_RT' && application.status === 'SUBMITTED_TO_RT';
+  const canVerifyAsRw =
+    user.role === 'KETUA_RW' && application.status === 'SUBMITTED_TO_RW';
+  const canVerifyAsFo =
+    user.role === 'FRONT_OFFICE' && application.status === 'SUBMITTED_TO_FO';
+  const canVerifyAsSupervisor =
+    user.role === 'SUPERVISOR' &&
+    application.status === 'SUBMITTED_TO_SUPERVISOR' &&
+    (!user.signatoryId || user.signatoryId === application.assignedSignatoryId);
+  const canAdminBypass =
+    user.role === 'ADMIN' &&
+    application.status !== 'READY_TO_PRINT' &&
+    application.status !== 'COMPLETED';
+
+  const canPrintAndArchive =
+    (user.role === 'FRONT_OFFICE' || user.role === 'ADMIN') &&
+    (application.status === 'READY_TO_PRINT' || application.status === 'COMPLETED');
+
+  const canResubmit =
+    application.status.startsWith('REJECTED') &&
+    (user.role === 'ADMIN' ||
+      application.applicantUid === user.id ||
+      (user.role === 'FRONT_OFFICE' && application.source === 'FRONT_OFFICE'));
+
+  const handleVerify = async (decision: 'APPROVE' | 'REJECT') => {
+    setNotice(null);
+    if ((canVerifyAsRt || canVerifyAsRw) && !declarationChecked) {
+      setNotice({
+        type: 'err',
+        text: 'Anda wajib mencentang kalimat pernyataan verifikasi terlebih dahulu.',
+      });
+      return;
+    }
+    if (decision === 'REJECT' && !actionNote.trim()) {
+      setNotice({
+        type: 'err',
+        text: 'Alasan penolakan wajib diisi agar pemohon dapat memperbaiki berkas.',
+      });
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.verifyApplication(application.id, {
+        decision,
+        note: actionNote.trim() || undefined,
+        declarationChecked,
+        assignedSignatoryId: chosenSignatory,
+        assignedSupervisorUsername: chosenSupervisor || undefined,
+      });
+      onUpdated(res.application);
+      setNotice({
+        type: 'ok',
+        text:
+          decision === 'APPROVE'
+            ? 'Berkas berhasil disetujui dan diteruskan ke tahap berikutnya.'
+            : 'Berkas ditolak dan dikembalikan untuk diperbaiki pemohon.',
+      });
+      setActionNote('');
+      setDeclarationChecked(false);
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memproses verifikasi.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBypass = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bypassReason.trim()) {
+      setNotice({ type: 'err', text: 'Alasan bypass darurat wajib dicantumkan.' });
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await api.bypassApplication(application.id, {
+        targetStatus: bypassTarget,
+        note: bypassReason.trim(),
+        assignedSignatoryId: chosenSignatory,
+      });
+      onUpdated(res.application);
+      setBypassOpen(false);
+      setBypassReason('');
+      setNotice({ type: 'ok', text: 'Bypass verifikasi Admin berhasil dicatat dan diproses.' });
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal melakukan bypass.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMarkPrinted = async () => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await api.markPrinted(application.id);
+      onUpdated(res.application);
+      setNotice({ type: 'ok', text: 'Status berkas diperbarui menjadi Selesai & Dicetak.' });
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memperbarui status cetak.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownloadMergedPdf = async () => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const bytes = await generateMergedArchivePdf(application);
+      const safeName = application.applicantName.replace(/[^a-zA-Z0-9_\- ]/g, '').trim().replace(/\s+/g, '_');
+      triggerPdfDownload(bytes, `${application.letterCode}_${application.ticketNumber}_${safeName}.pdf`);
+      setNotice({ type: 'ok', text: 'File PDF gabungan (surat + lampiran) berhasil diunduh.' });
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal membuat PDF gabungan.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleArchiveToDrive = async () => {
+    setNotice(null);
+    if (!getGoogleDriveAccessToken()) {
+      setNotice({
+        type: 'err',
+        text: 'Hubungkan Google Drive terlebih dahulu melalui tombol Masuk dengan Google untuk menyimpan arsip otomatis.',
+      });
+      return;
+    }
+    setBusy(true);
+    try {
+      const uploaded = await archiveMergedPdfToGoogleDrive(application);
+      const res = await api.saveDriveArchive(application.id, {
+        driveFileId: uploaded.fileId,
+        drivePdfUrl: uploaded.webViewLink,
+      });
+      updateApplicationDriveLinkInFirestore(application.id, uploaded.webViewLink).catch(() => {});
+      onUpdated(res.application);
+      setNotice({
+        type: 'ok',
+        text: `Arsip PDF gabungan "${uploaded.fileName}" berhasil disimpan ke Google Drive.`,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal mengunggah PDF ke Google Drive.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOpenAttachment = async (attId: string, fileName: string) => {
+    try {
+      const blob = await api.fetchAttachmentBlob(application.id, attId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal membuka lampiran.',
+      });
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!window.confirm(`Hapus permanen permohonan ${application.ticketNumber}?`)) return;
+    setBusy(true);
+    try {
+      await api.deleteApplication(application.id);
+      onDeleted(application.id);
+    } catch (err) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menghapus.' });
+      setBusy(false);
+    }
+  };
+
+  const waMessage = buildStatusWhatsAppMessage(application);
+  const waHref = buildWhatsAppLink(application.applicantPhone, waMessage);
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-2 sm:p-6 overflow-y-auto">
+      <div className="w-full max-w-5xl bg-white border border-slate-200 rounded-xl flex flex-col max-h-[94vh]">
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-4 shrink-0 no-print">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                {application.ticketNumber}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">{application.letterCode}</span>
+              <span aria-hidden="true">·</span>
+              <span className={`font-semibold ${statusInfo.colorClass}`}>{statusInfo.label}</span>
+            </div>
+            <h2 className="text-lg font-bold text-slate-900 mt-0.5 truncate">
+              {application.letterTitle} — {application.applicantName}
+            </h2>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={waHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-700 text-white hover:bg-emerald-800 whitespace-nowrap"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              Notifikasi WhatsApp
+            </a>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Tab Bar */}
+        <div className="px-6 pt-3 border-b border-slate-200 flex items-center justify-between gap-4 shrink-0 no-print">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('DETAIL')}
+              className={`px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                activeTab === 'DETAIL'
+                  ? 'border-[#0F2942] text-[#0F2942]'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Detail & Alur Verifikasi
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('SURAT')}
+              className={`px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                activeTab === 'SURAT'
+                  ? 'border-[#0F2942] text-[#0F2942]'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Pratinjau Surat Resmi (Arial 12)
+            </button>
+          </div>
+          {canAdminBypass && (
+            <button
+              type="button"
+              onClick={() => setBypassOpen((v) => !v)}
+              className="mb-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 whitespace-nowrap"
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              Bypass Darurat Admin
+            </button>
+          )}
+        </div>
+
+        {/* Content */}
+        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          {notice && (
+            <div
+              className={`p-3 rounded-lg text-xs border no-print ${
+                notice.type === 'ok'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-red-50 border-red-200 text-red-700'
+              }`}
+            >
+              {notice.text}
+            </div>
+          )}
+
+          {/* Admin Bypass Panel */}
+          {bypassOpen && canAdminBypass && (
+            <form
+              onSubmit={handleBypass}
+              className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-3 no-print"
+            >
+              <div className="text-xs font-bold text-amber-900">
+                Bypass Verifikasi Darurat (Khusus Admin — misal Ketua RT/RW berhalangan)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <select
+                  value={bypassTarget}
+                  onChange={(e) => setBypassTarget(e.target.value as ApplicationStatus)}
+                  className="px-3 py-2 text-xs bg-white border border-amber-300 rounded-lg"
+                >
+                  <option value="SUBMITTED_TO_RW">Teruskan ke Verifikasi RW</option>
+                  <option value="SUBMITTED_TO_FO">Teruskan ke Front Office</option>
+                  <option value="SUBMITTED_TO_SUPERVISOR">Teruskan ke Supervisor</option>
+                  <option value="READY_TO_PRINT">Langsung Siap Cetak</option>
+                </select>
+                <select
+                  value={chosenSignatory}
+                  onChange={(e) => setChosenSignatory(e.target.value as SignatoryId)}
+                  className="px-3 py-2 text-xs bg-white border border-amber-300 rounded-lg"
+                >
+                  {SIGNATORY_LIST.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      Penandatangan: {s.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <input
+                type="text"
+                required
+                value={bypassReason}
+                onChange={(e) => setBypassReason(e.target.value)}
+                placeholder="Wajib jelaskan alasan kondisi darurat bypass..."
+                className="w-full px-3 py-2 text-xs bg-white border border-amber-300 rounded-lg"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBypassOpen(false)}
+                  className="px-3 py-1.5 text-xs font-medium text-amber-900 bg-amber-100 rounded-lg"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-800 rounded-lg hover:bg-amber-900"
+                >
+                  Jalankan Bypass
+                </button>
+              </div>
+            </form>
+          )}
+
+          {activeTab === 'SURAT' ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-slate-50 border border-slate-200 rounded-lg no-print">
+                <div className="text-xs text-slate-600">
+                  Pejabat Penandatangan: <strong className="text-slate-900">{signatoryInfo.label}</strong> ({signatoryInfo.name})
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#0F2942] text-white hover:bg-[#173a5c]"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Cetak Surat
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleDownloadMergedPdf}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Unduh 1 PDF Gabungan
+                  </button>
+                  {canPrintAndArchive && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={
+                        getGoogleDriveAccessToken() ? handleArchiveToDrive : onConnectGoogle
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-700 text-white hover:bg-blue-800"
+                    >
+                      <HardDriveUpload className="w-3.5 h-3.5" />
+                      {getGoogleDriveAccessToken()
+                        ? 'Simpan ke Google Drive'
+                        : 'Hubungkan Google Drive'}
+                    </button>
+                  )}
+                </div>
+              </div>
+              <OfficialLetterPreview application={application} />
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {/* Stepper Progress */}
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl">
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                  {WORKFLOW_STEPS.map((label, idx) => {
+                    const currentStep = statusInfo.stepIndex;
+                    const done =
+                      application.status === 'COMPLETED' ||
+                      (application.status === 'READY_TO_PRINT' && idx <= 5) ||
+                      (!application.status.startsWith('REJECTED') && idx < currentStep);
+                    const active = idx === currentStep && application.status !== 'COMPLETED';
+                    const rejected = application.status.startsWith('REJECTED') && idx === currentStep;
+                    return (
+                      <div key={label} className="text-center">
+                        <div
+                          className={`h-1.5 rounded-full mb-2 ${
+                            rejected
+                              ? 'bg-red-600'
+                              : done
+                              ? 'bg-emerald-600'
+                              : active
+                              ? 'bg-blue-600'
+                              : 'bg-slate-200'
+                          }`}
+                        />
+                        <span
+                          className={`text-[11px] font-semibold ${
+                            rejected
+                              ? 'text-red-700'
+                              : done
+                              ? 'text-emerald-800'
+                              : active
+                              ? 'text-blue-800'
+                              : 'text-slate-500'
+                          }`}
+                        >
+                          {label}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+                {application.rejectionReason && (
+                  <div className="mt-4 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                    <strong>Alasan Penolakan ({application.rejectedByRole ? ROLE_LABELS[application.rejectedByRole] : 'Petugas'}):</strong>{' '}
+                    {application.rejectionReason}
+                  </div>
+                )}
+              </div>
+
+              {/* Google Drive Archive Link */}
+              {application.drivePdfUrl && (
+                <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3">
+                  <div className="text-xs text-emerald-900">
+                    <strong>Arsip Google Drive Tersimpan:</strong> PDF gabungan surat + seluruh lampiran telah diarsipkan.
+                  </div>
+                  <a
+                    href={application.drivePdfUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-white border border-emerald-300 rounded-lg hover:bg-emerald-100 whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Buka di Drive
+                  </a>
+                </div>
+              )}
+
+              {/* Metadata Grid */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 mb-3">Data Pemohon & Berkas</h3>
+                  <dl className="divide-y divide-slate-100 border border-slate-200 rounded-lg text-xs">
+                    {[
+                      ['Nama Pemohon', application.applicantName],
+                      ['Sumber Pengajuan', application.source === 'FRONT_OFFICE' ? 'Front Office' : 'Mandiri (Warga)'],
+                      ['Wilayah', `Lingk. ${application.lingkungan} · RT ${application.rt} / RW ${application.rw}`],
+                      ['WhatsApp', application.applicantPhone],
+                      ['Pejabat Penandatangan', `${signatoryInfo.label} (${signatoryInfo.name})`],
+                      ['Waktu Pengajuan', formatDateTimeId(application.createdAt)],
+                    ].map(([k, v]) => (
+                      <div key={k} className="px-3.5 py-2.5 flex justify-between gap-4">
+                        <dt className="text-slate-500">{k}</dt>
+                        <dd className="font-medium text-slate-900 text-right">{v}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 mb-3">
+                    Dokumen Lampiran ({application.attachments.length})
+                  </h3>
+                  {application.attachments.length === 0 ? (
+                    <div className="p-4 border border-dashed border-slate-300 rounded-lg text-xs text-slate-500 text-center">
+                      Belum ada lampiran file yang diunggah.
+                    </div>
+                  ) : (
+                    <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+                      {application.attachments.map((att) => (
+                        <li
+                          key={att.id}
+                          className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900 truncate">
+                              {ATTACHMENT_LABELS[att.category]?.label || att.category}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate">
+                              {att.originalName} · {Math.round(att.sizeBytes / 1024)} KB
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenAttachment(att.id, att.originalName)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 rounded-md hover:bg-blue-100 whitespace-nowrap"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Unduh
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+
+              {/* Verification Action Box */}
+              {(canVerifyAsRt || canVerifyAsRw || canVerifyAsFo || canVerifyAsSupervisor) && (
+                <div className="p-5 rounded-xl bg-slate-50 border border-slate-200 space-y-4">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Tindakan Verifikasi ({ROLE_LABELS[user.role]})
+                  </h3>
+
+                  {canVerifyAsRt && (
+                    <label className="flex items-start gap-2.5 text-xs text-slate-800 cursor-pointer bg-white p-3 rounded-lg border border-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={declarationChecked}
+                        onChange={(e) => setDeclarationChecked(e.target.checked)}
+                        className="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                      />
+                      <span className="leading-relaxed">{RT_DECLARATION_TEXT}</span>
+                    </label>
+                  )}
+
+                  {canVerifyAsRw && (
+                    <label className="flex items-start gap-2.5 text-xs text-slate-800 cursor-pointer bg-white p-3 rounded-lg border border-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={declarationChecked}
+                        onChange={(e) => setDeclarationChecked(e.target.checked)}
+                        className="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                      />
+                      <span className="leading-relaxed">{RW_DECLARATION_TEXT}</span>
+                    </label>
+                  )}
+
+                  {canVerifyAsFo && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Pilih Pejabat Penandatangan (Supervisor)
+                        </label>
+                        <select
+                          value={chosenSignatory}
+                          onChange={(e) => setChosenSignatory(e.target.value as SignatoryId)}
+                          className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                        >
+                          {SIGNATORY_LIST.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.label} — {s.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {supervisors.length > 0 && (
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Akun Supervisor (Opsional)
+                          </label>
+                          <select
+                            value={chosenSupervisor}
+                            onChange={(e) => setChosenSupervisor(e.target.value)}
+                            className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                          >
+                            <option value="">Sesuai jabatan pejabat</option>
+                            {supervisors.map((sup) => (
+                              <option key={sup.username} value={sup.username}>
+                                {sup.displayName} ({sup.username})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Catatan Verifikasi / Alasan Penolakan (wajib jika menolak)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={actionNote}
+                      onChange={(e) => setActionNote(e.target.value)}
+                      placeholder="Tuliskan catatan kelengkapan atau berkas yang perlu diperbaiki..."
+                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleVerify('APPROVE')}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-60"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      Setujui & Teruskan
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleVerify('REJECT')}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-60"
+                    >
+                      <XCircle className="w-4 h-4" />
+                      Tolak untuk Perbaikan
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Ready to print / Google Drive / Resubmit bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {canResubmit && (
+                    <button
+                      type="button"
+                      onClick={() => onRequestResubmit(application)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800"
+                    >
+                      <FileText className="w-4 h-4" />
+                      Perbaiki & Ajukan Ulang
+                    </button>
+                  )}
+                  {canPrintAndArchive && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('SURAT')}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#173a5c]"
+                      >
+                        <Printer className="w-4 h-4" />
+                        Buka & Cetak Surat
+                      </button>
+                      {application.status === 'READY_TO_PRINT' && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={handleMarkPrinted}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          Tandai Sudah Dicetak & Diambil
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={
+                          getGoogleDriveAccessToken() ? handleArchiveToDrive : onConnectGoogle
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-800 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100"
+                      >
+                        <HardDriveUpload className="w-4 h-4" />
+                        {getGoogleDriveAccessToken()
+                          ? 'Arsipkan ke Drive (1 PDF)'
+                          : 'Hubungkan Drive'}
+                      </button>
+                    </>
+                  )}
+                </div>
+                {user.role === 'ADMIN' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleDelete}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 rounded-lg"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    Hapus
+                  </button>
+                )}
+              </div>
+
+              {/* Verification History Log */}
+              <div className="pt-4 border-t border-slate-200">
+                <h3 className="text-sm font-bold text-slate-900 mb-3">Riwayat Verifikasi</h3>
+                <ol className="space-y-2.5">
+                  {[...application.history].reverse().map((log) => (
+                    <li
+                      key={log.id}
+                      className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1"
+                    >
+                      <div>
+                        <span className="font-semibold text-slate-900">{log.actorName}</span>{' '}
+                        <span className="text-slate-500">· {ROLE_LABELS[log.actorRole]}</span>
+                        {log.isBypass && (
+                          <span className="text-amber-700 font-semibold"> · Bypass Admin</span>
+                        )}
+                        {log.note && <p className="text-slate-700 mt-1">{log.note}</p>}
+                      </div>
+                      <span className="text-[11px] text-slate-500 font-mono tabular-nums shrink-0">
+                        {formatDateTimeId(log.timestamp)}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,681 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  BarChart3,
+  FilePlus2,
+  FileSpreadsheet,
+  FileText,
+  HardDrive,
+  LogOut,
+  Menu,
+  RefreshCw,
+  Search,
+  Users,
+  X,
+} from 'lucide-react';
+import { AdminConsoleView } from './components/AdminConsoleView';
+import { ApplicationDetailModal } from './components/ApplicationDetailModal';
+import { ApplicationFormModal } from './components/ApplicationFormModal';
+import { LoginView } from './components/LoginView';
+import {
+  formatDateTimeId,
+  KOTA_BANJAR_LOGO,
+  LETTER_DEFINITIONS,
+  ROLE_LABELS,
+  SIGNATORIES,
+  STATUS_LABELS,
+} from './constants/lantera';
+import { api, setSessionToken } from './lib/api';
+import {
+  firebaseSignOut,
+  getGoogleDriveAccessToken,
+  signInWithGoogleForLantera,
+  syncCitizenProfileToFirestore,
+  testFirestoreConnection,
+} from './lib/firebase';
+import type {
+  LetterApplication,
+  PasswordResetRequest,
+  SessionUser,
+  SignatoryId,
+  StaffAccountSummary,
+} from './types/lantera';
+
+type NavSection = 'DASHBOARD' | 'REKAP' | 'GRAFIK' | 'AKUN';
+
+export default function App() {
+  const [user, setUser] = useState<SessionUser | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [driveConnected, setDriveConnected] = useState(false);
+
+  const [section, setSection] = useState<NavSection>('DASHBOARD');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [applications, setApplications] = useState<LetterApplication[]>([]);
+  const [supervisors, setSupervisors] = useState<
+    { username: string; displayName: string; signatoryId?: SignatoryId }[]
+  >([]);
+  const [staffList, setStaffList] = useState<StaffAccountSummary[]>([]);
+  const [resetRequests, setResetRequests] = useState<PasswordResetRequest[]>([]);
+  const [loadingData, setLoadingData] = useState(false);
+  const [dataError, setDataError] = useState<string | null>(null);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [codeFilter, setCodeFilter] = useState('ALL');
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingApp, setEditingApp] = useState<LetterApplication | null>(null);
+  const [selectedApp, setSelectedApp] = useState<LetterApplication | null>(null);
+
+  useEffect(() => {
+    testFirestoreConnection();
+  }, []);
+
+  const loadWorkspaceData = useCallback(async (activeUser: SessionUser) => {
+    setLoadingData(true);
+    setDataError(null);
+    try {
+      const [appsRes, supRes] = await Promise.all([
+        api.listApplications(),
+        api.listSupervisors().catch(() => ({ supervisors: [] })),
+      ]);
+      setApplications(appsRes.applications);
+      setSupervisors(supRes.supervisors);
+
+      if (activeUser.role === 'ADMIN') {
+        const [stRes, rstRes] = await Promise.all([
+          api.listStaff(),
+          api.listResetRequests(),
+        ]);
+        setStaffList(stRes.staff);
+        setResetRequests(rstRes.requests);
+      }
+    } catch (err) {
+      setDataError(err instanceof Error ? err.message : 'Gagal memuat data layanan.');
+    } finally {
+      setLoadingData(false);
+    }
+  }, []);
+
+  const refreshStaffData = useCallback(async () => {
+    if (!user || user.role !== 'ADMIN') return;
+    const [stRes, rstRes] = await Promise.all([api.listStaff(), api.listResetRequests()]);
+    setStaffList(stRes.staff);
+    setResetRequests(rstRes.requests);
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    loadWorkspaceData(user);
+  }, [user, loadWorkspaceData]);
+
+  // Real-time Server-Sent Events subscription (single-use ticket)
+  useEffect(() => {
+    if (!user) return;
+    let source: EventSource | null = null;
+    let cancelled = false;
+
+    api
+      .getEventTicket()
+      .then(({ ticket }) => {
+        if (cancelled) return;
+        source = new EventSource(`/api/events?ticket=${encodeURIComponent(ticket)}`);
+        source.addEventListener('applications_updated', () => {
+          api
+            .listApplications()
+            .then((res) => {
+              setApplications(res.applications);
+              setSelectedApp((prev) =>
+                prev ? res.applications.find((a) => a.id === prev.id) || null : null
+              );
+            })
+            .catch(() => {});
+        });
+        source.addEventListener('reset_requests_updated', () => {
+          if (user.role === 'ADMIN') {
+            api
+              .listResetRequests()
+              .then((res) => setResetRequests(res.requests))
+              .catch(() => {});
+          }
+        });
+      })
+      .catch(() => {
+        // Fallback silently if SSE unavailable
+      });
+
+    return () => {
+      cancelled = true;
+      source?.close();
+    };
+  }, [user]);
+
+  const handleLocalLogin = async (username: string, password: string) => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const res = await api.loginLocal(username, password);
+      setSessionToken(res.token);
+      setUser(res.user);
+      setDriveConnected(Boolean(getGoogleDriveAccessToken()));
+      setSection('DASHBOARD');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Login gagal.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleAdminSetup = async (username: string, password: string, displayName: string) => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const res = await api.setupInitialAdmin({ username, password, displayName });
+      setSessionToken(res.token);
+      setUser(res.user);
+      setSection('DASHBOARD');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Gagal mengaktifkan akun Admin.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const { user: fbUser, idToken, accessToken } = await signInWithGoogleForLantera();
+      const res = await api.exchangeGoogleToken(idToken);
+      setSessionToken(res.token);
+      setUser(res.user);
+      setDriveConnected(Boolean(accessToken));
+      syncCitizenProfileToFirestore({
+        uid: fbUser.uid,
+        displayName: fbUser.displayName || res.user.displayName,
+        email: fbUser.email || res.user.email || '',
+      }).catch(() => {});
+      setSection('DASHBOARD');
+    } catch (err) {
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : 'Masuk dengan Google dibatalkan atau gagal. Pastikan pop-up diizinkan.'
+      );
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleConnectGoogleDriveOnly = async () => {
+    try {
+      const { accessToken } = await signInWithGoogleForLantera();
+      setDriveConnected(Boolean(accessToken));
+    } catch (err) {
+      setDataError(
+        err instanceof Error ? err.message : 'Gagal menghubungkan akun Google Drive.'
+      );
+    }
+  };
+
+  const handleLogout = async () => {
+    setSessionToken(null);
+    setUser(null);
+    setApplications([]);
+    setSelectedApp(null);
+    setEditingApp(null);
+    setFormOpen(false);
+    setDriveConnected(false);
+    try {
+      await firebaseSignOut();
+    } catch {
+      // ignore if local-only login
+    }
+  };
+
+  const filteredApplications = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return applications.filter((a) => {
+      if (statusFilter !== 'ALL') {
+        if (statusFilter === 'ACTION_NEEDED') {
+          if (!user) return false;
+          if (user.role === 'KETUA_RT' && a.status !== 'SUBMITTED_TO_RT') return false;
+          if (user.role === 'KETUA_RW' && a.status !== 'SUBMITTED_TO_RW') return false;
+          if (
+            user.role === 'FRONT_OFFICE' &&
+            a.status !== 'SUBMITTED_TO_FO' &&
+            a.status !== 'READY_TO_PRINT'
+          ) {
+            return false;
+          }
+          if (user.role === 'SUPERVISOR' && a.status !== 'SUBMITTED_TO_SUPERVISOR') return false;
+          if (user.role === 'WARGA' && !a.status.startsWith('REJECTED')) return false;
+        } else if (a.status !== statusFilter) {
+          return false;
+        }
+      }
+      if (codeFilter !== 'ALL' && a.letterCode !== codeFilter) return false;
+      if (!q) return true;
+      return (
+        a.ticketNumber.toLowerCase().includes(q) ||
+        a.applicantName.toLowerCase().includes(q) ||
+        a.letterTitle.toLowerCase().includes(q) ||
+        a.letterCode.toLowerCase().includes(q) ||
+        a.lingkungan.toLowerCase().includes(q)
+      );
+    });
+  }, [applications, searchQuery, statusFilter, codeFilter, user]);
+
+  const kpis = useMemo(() => {
+    const total = applications.length;
+    const inProcess = applications.filter(
+      (a) =>
+        a.status === 'SUBMITTED_TO_RT' ||
+        a.status === 'SUBMITTED_TO_RW' ||
+        a.status === 'SUBMITTED_TO_FO' ||
+        a.status === 'SUBMITTED_TO_SUPERVISOR'
+    ).length;
+    const rejected = applications.filter((a) => a.status.startsWith('REJECTED')).length;
+    const readyOrDone = applications.filter(
+      (a) => a.status === 'READY_TO_PRINT' || a.status === 'COMPLETED'
+    ).length;
+    return { total, inProcess, rejected, readyOrDone };
+  }, [applications]);
+
+  if (!user) {
+    return (
+      <LoginView
+        onLocalLogin={handleLocalLogin}
+        onGoogleLogin={handleGoogleLogin}
+        onAdminSetup={handleAdminSetup}
+        authError={authError}
+        clearAuthError={() => setAuthError(null)}
+        isBusy={authBusy}
+      />
+    );
+  }
+
+  const canSubmitNew =
+    user.role === 'WARGA' || user.role === 'FRONT_OFFICE' || user.role === 'ADMIN';
+  const canViewRecaps = user.role === 'ADMIN' || user.role === 'SUPERVISOR';
+  const pendingResetCount = resetRequests.filter((r) => r.status === 'PENDING').length;
+
+  const navItems: { id: NavSection; label: string; icon: React.ReactNode; show: boolean }[] = [
+    { id: 'DASHBOARD', label: 'Permohonan Surat', icon: <FileText className="w-4 h-4" />, show: true },
+    { id: 'REKAP', label: 'Database & Rekap', icon: <FileSpreadsheet className="w-4 h-4" />, show: canViewRecaps },
+    { id: 'GRAFIK', label: 'Grafik & Statistik', icon: <BarChart3 className="w-4 h-4" />, show: canViewRecaps },
+    {
+      id: 'AKUN',
+      label: pendingResetCount > 0 ? `Akun Petugas (${pendingResetCount})` : 'Akun Petugas',
+      icon: <Users className="w-4 h-4" />,
+      show: user.role === 'ADMIN',
+    },
+  ];
+
+  const roleSubtitle =
+    user.role === 'KETUA_RT'
+      ? `Ketua RT ${user.rt || '-'} / RW ${user.rw || '-'}`
+      : user.role === 'KETUA_RW'
+      ? `Ketua RW ${user.rw || '-'}`
+      : user.role === 'SUPERVISOR' && user.signatoryId
+      ? `Supervisor · ${SIGNATORIES[user.signatoryId].label}`
+      : ROLE_LABELS[user.role];
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex">
+      {/* Sidebar */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 w-64 bg-[#0F2942] text-white flex flex-col justify-between transition-transform lg:translate-x-0 lg:static no-print ${
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div>
+          <div className="px-5 py-5 border-b border-white/15 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-lg bg-white p-1 shrink-0">
+                <img
+                  src={KOTA_BANJAR_LOGO}
+                  alt="Kota Banjar"
+                  className="w-full h-full object-contain"
+                  referrerPolicy="no-referrer"
+                />
+              </div>
+              <div className="min-w-0">
+                <div className="font-bold text-base tracking-tight leading-none text-white truncate">
+                  LANTERA
+                </div>
+                <div className="text-[11px] text-blue-200 mt-1 truncate">
+                  Kelurahan Mekarsari
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(false)}
+              className="lg:hidden p-1 text-slate-300 hover:text-white"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <nav className="p-3 space-y-1">
+            {navItems
+              .filter((item) => item.show)
+              .map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setSection(item.id);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+                    section === item.id
+                      ? 'bg-white/15 text-white'
+                      : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {item.icon}
+                  <span className="truncate">{item.label}</span>
+                </button>
+              ))}
+          </nav>
+        </div>
+
+        <div className="p-4 border-t border-white/15 space-y-3">
+          {(user.role === 'ADMIN' || user.role === 'FRONT_OFFICE') && (
+            <button
+              type="button"
+              onClick={handleConnectGoogleDriveOnly}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
+            >
+              <HardDrive className="w-3.5 h-3.5" />
+              {driveConnected ? 'Google Drive Terhubung' : 'Hubungkan Google Drive'}
+            </button>
+          )}
+          <div className="px-1">
+            <div className="text-sm font-semibold text-white truncate">{user.displayName}</div>
+            <div className="text-xs text-blue-200 truncate">{roleSubtitle}</div>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border border-white/20 text-slate-200 hover:bg-white/10"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Keluar
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 sm:px-8 h-16 flex items-center justify-between gap-4 no-print">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+              {section === 'DASHBOARD' && 'Daftar Permohonan Surat'}
+              {section === 'REKAP' && 'Database & Rekapitulasi Layanan'}
+              {section === 'GRAFIK' && 'Grafik & Statistik Kelurahan'}
+              {section === 'AKUN' && 'Manajemen Akun & Reset Sandi'}
+            </h1>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => loadWorkspaceData(user)}
+              className="p-2 text-slate-600 border border-slate-300 rounded-lg hover:bg-slate-50"
+              title="Muat ulang data"
+            >
+              <RefreshCw className={`w-4 h-4 ${loadingData ? 'animate-spin' : ''}`} />
+            </button>
+            {canSubmitNew && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingApp(null);
+                  setFormOpen(true);
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#173a5c] whitespace-nowrap"
+              >
+                <FilePlus2 className="w-4 h-4" />
+                <span>Ajukan Surat</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 sm:p-8 max-w-[1400px] w-full mx-auto space-y-6">
+          {dataError && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 no-print">
+              {dataError}
+            </div>
+          )}
+
+          {section === 'DASHBOARD' ? (
+            <>
+              {/* Clean single-elevation KPI strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                {[
+                  { label: 'Total Permohonan', value: kpis.total, accent: 'text-slate-900' },
+                  { label: 'Dalam Proses Verifikasi', value: kpis.inProcess, accent: 'text-blue-700' },
+                  { label: 'Perlu Perbaikan', value: kpis.rejected, accent: 'text-red-700' },
+                  { label: 'Siap Cetak / Selesai', value: kpis.readyOrDone, accent: 'text-emerald-700' },
+                ].map((stat) => (
+                  <div
+                    key={stat.label}
+                    className="bg-white border border-slate-200 rounded-xl px-5 py-4"
+                  >
+                    <p className="text-xs text-slate-500 font-medium">{stat.label}</p>
+                    <p className={`text-2xl sm:text-3xl font-bold mt-1 tabular-nums ${stat.accent}`}>
+                      {stat.value}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              {/* Filter Toolbar */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="relative flex-1 min-w-[220px] max-w-md">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari nomor tiket, nama pemohon, kode surat..."
+                    className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                    className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="ALL">Semua Status</option>
+                    <option value="ACTION_NEEDED">Perlu Tindakan Saya</option>
+                    <option value="SUBMITTED_TO_RT">Menunggu RT</option>
+                    <option value="SUBMITTED_TO_RW">Menunggu RW</option>
+                    <option value="SUBMITTED_TO_FO">Menunggu Front Office</option>
+                    <option value="SUBMITTED_TO_SUPERVISOR">Menunggu Supervisor</option>
+                    <option value="READY_TO_PRINT">Siap Cetak</option>
+                    <option value="COMPLETED">Selesai</option>
+                  </select>
+                  <select
+                    value={codeFilter}
+                    onChange={(e) => setCodeFilter(e.target.value)}
+                    className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="ALL">Semua Jenis Surat</option>
+                    {LETTER_DEFINITIONS.map((d) => (
+                      <option key={d.code} value={d.code}>
+                        {d.code} · {d.shortName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Applications Table */}
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs sm:text-sm text-left">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
+                      <tr>
+                        <th className="px-5 py-3 font-semibold">Tiket</th>
+                        <th className="px-5 py-3 font-semibold">Layanan Surat</th>
+                        <th className="px-5 py-3 font-semibold">Pemohon & Wilayah</th>
+                        <th className="px-5 py-3 font-semibold">Status Verifikasi</th>
+                        <th className="px-5 py-3 font-semibold">Diperbarui</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {loadingData && applications.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="px-5 py-10 text-center text-slate-500 text-xs">
+                            Memuat data permohonan...
+                          </td>
+                        </tr>
+                      ) : filteredApplications.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="px-5 py-12 text-center">
+                            <p className="text-sm font-semibold text-slate-800">
+                              Belum ada permohonan surat yang ditampilkan
+                            </p>
+                            <p className="text-xs text-slate-500 mt-1">
+                              {canSubmitNew
+                                ? 'Klik tombol "Ajukan Surat" di kanan atas untuk membuat permohonan baru.'
+                                : 'Berkas yang masuk ke tahap verifikasi Anda akan muncul secara otomatis di sini.'}
+                            </p>
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredApplications.map((app) => {
+                          const st = STATUS_LABELS[app.status];
+                          return (
+                            <tr
+                              key={app.id}
+                              onClick={() => setSelectedApp(app)}
+                              className="hover:bg-slate-50 cursor-pointer transition-colors"
+                            >
+                              <td className="px-5 py-3.5 whitespace-nowrap">
+                                <div className="font-mono font-semibold text-slate-900 text-xs tabular-nums">
+                                  {app.ticketNumber}
+                                </div>
+                                <div className="text-[11px] text-slate-500">
+                                  {app.source === 'FRONT_OFFICE' ? 'Front Office' : 'Warga'}
+                                </div>
+                              </td>
+                              <td className="px-5 py-3.5">
+                                <div className="font-semibold text-slate-900 text-xs sm:text-sm">
+                                  <span className="font-mono text-blue-800 mr-1.5">
+                                    {app.letterCode}
+                                  </span>
+                                  {app.letterTitle}
+                                </div>
+                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                  {app.attachments.length} lampiran · {SIGNATORIES[app.assignedSignatoryId]?.label}
+                                </div>
+                              </td>
+                              <td className="px-5 py-3.5">
+                                <div className="font-medium text-slate-900 text-xs sm:text-sm">
+                                  {app.applicantName}
+                                </div>
+                                <div className="text-[11px] text-slate-500">
+                                  Lingk. {app.lingkungan} · RT {app.rt} / RW {app.rw}
+                                </div>
+                              </td>
+                              <td className="px-5 py-3.5 whitespace-nowrap">
+                                <span className={`text-xs font-semibold ${st.colorClass}`}>
+                                  {st.label}
+                                </span>
+                                {app.drivePdfUrl && (
+                                  <div className="text-[11px] text-emerald-700 mt-0.5">
+                                    PDF tersimpan di Drive
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-5 py-3.5 whitespace-nowrap font-mono text-[11px] text-slate-500 tabular-nums">
+                                {formatDateTimeId(app.updatedAt)}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          ) : (
+            <AdminConsoleView
+              mode={section}
+              applications={applications}
+              staffList={staffList}
+              resetRequests={resetRequests}
+              isAdmin={user.role === 'ADMIN'}
+              onRefreshStaff={refreshStaffData}
+              onSelectApp={(app) => setSelectedApp(app)}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Application Form Modal */}
+      {formOpen && (
+        <ApplicationFormModal
+          user={user}
+          supervisors={supervisors}
+          editingApp={editingApp}
+          onClose={() => {
+            setFormOpen(false);
+            setEditingApp(null);
+          }}
+          onSaved={(saved) => {
+            setApplications((prev) => {
+              const exists = prev.some((a) => a.id === saved.id);
+              return exists
+                ? prev.map((a) => (a.id === saved.id ? saved : a))
+                : [saved, ...prev];
+            });
+            setFormOpen(false);
+            setEditingApp(null);
+            setSelectedApp(saved);
+          }}
+        />
+      )}
+
+      {/* Application Detail & Verification Modal */}
+      {selectedApp && (
+        <ApplicationDetailModal
+          application={selectedApp}
+          user={user}
+          supervisors={supervisors}
+          onClose={() => setSelectedApp(null)}
+          onUpdated={(updated) => {
+            setApplications((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+            setSelectedApp(updated);
+          }}
+          onDeleted={(id) => {
+            setApplications((prev) => prev.filter((a) => a.id !== id));
+            setSelectedApp(null);
+          }}
+          onRequestResubmit={(appToEdit) => {
+            setSelectedApp(null);
+            setEditingApp(appToEdit);
+            setFormOpen(true);
+          }}
+          onConnectGoogle={handleConnectGoogleDriveOnly}
+        />
+      )}
+    </div>
+  );
+}

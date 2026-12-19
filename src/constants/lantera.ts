@@ -1,0 +1,609 @@
+import type {
+  ApplicationStatus,
+  AttachmentCategory,
+  F13SubType,
+  LetterCode,
+  LetterDefinition,
+  Signatory,
+  SignatoryId,
+  UserRole,
+} from '../types/lantera';
+
+export const KOTA_BANJAR_LOGO = '/assets/aistudio/GKV220_Kota_Banjar-logobase.net_664f65b7.png';
+
+export const KELURAHAN_INFO = {
+  pemerintah: 'PEMERINTAH KOTA BANJAR',
+  kecamatan: 'KECAMATAN BANJAR',
+  kelurahan: 'KELURAHAN MEKARSARI',
+  alamat: 'Jalan Tentara Pelajar No. 12. Banjar 46321 Jawa Barat Telepon (0265) 744323',
+  website: 'Website : www.kelurahanmekarsari.banjarkota.go.id',
+  wilayahSuffix: 'Kelurahan Mekarsari Kecamatan Banjar Kota Banjar',
+  shortWilayahSuffix: 'Kel. Mekarsari Kec. Banjar Kota Banjar',
+};
+
+export const LINGKUNGAN_OPTIONS = [
+  'Sukarame',
+  'Sumanding Wetan',
+  'Sumanding Kulon',
+  'Cibulan',
+  'Mekarsari',
+  'Parungsari',
+  'Jelat',
+];
+
+export const RT_OPTIONS = Array.from({ length: 15 }, (_, i) => String(i + 1).padStart(3, '0'));
+export const RW_OPTIONS = Array.from({ length: 25 }, (_, i) => String(i + 1).padStart(3, '0'));
+
+export const AGAMA_OPTIONS = [
+  'Islam',
+  'Kristen Protestan',
+  'Katolik',
+  'Hindu',
+  'Buddha',
+  'Konghucu',
+];
+
+export const JENIS_KELAMIN_OPTIONS = ['Laki-laki', 'Perempuan'];
+
+export const STATUS_PERKAWINAN_OPTIONS = [
+  'Belum Kawin',
+  'Kawin',
+  'Cerai Hidup',
+  'Cerai Mati',
+];
+
+export const SIGNATORIES: Record<SignatoryId, Signatory> = {
+  LURAH: {
+    id: 'LURAH',
+    label: 'Lurah Mekarsari',
+    jabatanLine1: 'An. Camat Banjar',
+    jabatanLine2: 'Lurah Mekarsari',
+    name: 'ASEP INTAN YULIANA, S.STP., M.AP',
+    nip: 'NIP. 199207292015071003',
+  },
+  SEKLUR: {
+    id: 'SEKLUR',
+    label: 'Sekretaris Lurah (Seklur)',
+    jabatanLine1: 'An. Lurah Mekarsari',
+    jabatanLine2: 'Seklur',
+    name: 'MASTUTI',
+    nip: 'NIP. 197107121994122005',
+  },
+  KASI_PEMERINTAHAN: {
+    id: 'KASI_PEMERINTAHAN',
+    label: 'Kasi Pemerintahan',
+    jabatanLine1: 'An. Lurah Mekarsari',
+    jabatanLine2: 'Kasi Pemerintahan',
+    name: 'NANDANG SUTIA',
+    nip: 'NIP. 198302242008011003',
+  },
+  KASI_EKBANG: {
+    id: 'KASI_EKBANG',
+    label: 'Kasi Ekbang',
+    jabatanLine1: 'An. Lurah Mekarsari',
+    jabatanLine2: 'Kasi Ekbang',
+    name: 'BUDIAMAN PRACITA, A.Md',
+    nip: 'NIP. 198210092009021007',
+  },
+  KASI_KESMAS: {
+    id: 'KASI_KESMAS',
+    label: 'Kasi Kesmas',
+    jabatanLine1: 'An. Lurah Mekarsari',
+    jabatanLine2: 'Kasi Kesmas',
+    name: 'BENNY GANI PERMANA, S.Pd',
+    nip: 'NIP. 197711272003121008',
+  },
+};
+
+export const SIGNATORY_LIST: Signatory[] = Object.values(SIGNATORIES);
+
+export const ROLE_LABELS: Record<UserRole, string> = {
+  WARGA: 'Warga',
+  KETUA_RT: 'Ketua RT',
+  KETUA_RW: 'Ketua RW',
+  FRONT_OFFICE: 'Front Office',
+  SUPERVISOR: 'Supervisor',
+  ADMIN: 'Admin',
+};
+
+export const STATUS_LABELS: Record<ApplicationStatus, { label: string; colorClass: string; stepIndex: number }> = {
+  SUBMITTED_TO_RT: {
+    label: 'Menunggu Verifikasi RT',
+    colorClass: 'text-amber-700',
+    stepIndex: 1,
+  },
+  REJECTED_BY_RT: {
+    label: 'Ditolak RT (Perlu Perbaikan)',
+    colorClass: 'text-red-700',
+    stepIndex: 1,
+  },
+  SUBMITTED_TO_RW: {
+    label: 'Menunggu Verifikasi RW',
+    colorClass: 'text-amber-700',
+    stepIndex: 2,
+  },
+  REJECTED_BY_RW: {
+    label: 'Ditolak RW (Perlu Perbaikan)',
+    colorClass: 'text-red-700',
+    stepIndex: 2,
+  },
+  SUBMITTED_TO_FO: {
+    label: 'Menunggu Verifikasi Front Office',
+    colorClass: 'text-blue-700',
+    stepIndex: 3,
+  },
+  REJECTED_BY_FO: {
+    label: 'Ditolak Front Office (Perlu Perbaikan)',
+    colorClass: 'text-red-700',
+    stepIndex: 3,
+  },
+  SUBMITTED_TO_SUPERVISOR: {
+    label: 'Menunggu Verifikasi Supervisor',
+    colorClass: 'text-indigo-700',
+    stepIndex: 4,
+  },
+  REJECTED_BY_SUPERVISOR: {
+    label: 'Ditolak Supervisor (Perlu Perbaikan)',
+    colorClass: 'text-red-700',
+    stepIndex: 4,
+  },
+  READY_TO_PRINT: {
+    label: 'Siap Cetak / Diambil',
+    colorClass: 'text-emerald-700',
+    stepIndex: 5,
+  },
+  COMPLETED: {
+    label: 'Selesai & Dicetak',
+    colorClass: 'text-emerald-800',
+    stepIndex: 6,
+  },
+};
+
+export const ATTACHMENT_LABELS: Record<AttachmentCategory, { label: string; required: boolean; hint: string }> = {
+  PENGANTAR_RT_RW: {
+    label: 'Surat Pengantar RT/RW Setempat',
+    required: false,
+    hint: 'PDF, JPG, atau PNG (maks. 5 MB). Wajib jika sudah ada surat pengantar fisik.',
+  },
+  E_KTP: {
+    label: 'Scan / Foto E-KTP',
+    required: true,
+    hint: 'PDF, JPG, atau PNG (maks. 5 MB). Pastikan NIK terbaca jelas.',
+  },
+  KARTU_KELUARGA: {
+    label: 'Scan / Foto Kartu Keluarga (KK)',
+    required: true,
+    hint: 'PDF, JPG, atau PNG (maks. 5 MB). Pastikan seluruh data anggota terbaca.',
+  },
+  DOKUMEN_OPSIONAL: {
+    label: 'Dokumen Pendukung Opsional',
+    required: false,
+    hint: 'Akta, surat kematian RS, NPWP, izin usaha, atau berkas tambahan lain (maks. 5 MB).',
+  },
+};
+
+export const F13_SUBTYPES: { value: F13SubType; label: string; prefix: string }[] = [
+  { value: 'PT', label: 'Perseroan Terbatas (PT)', prefix: 'B/045.2' },
+  { value: 'CV', label: 'Commanditaire Vennootschap (CV)', prefix: 'B/045.2' },
+  { value: 'LEMBAGA', label: 'Lembaga / Yayasan', prefix: 'B/045.2' },
+  { value: 'SEKOLAH', label: 'Sekolah / Satuan Pendidikan', prefix: 'B/470' },
+  { value: 'KANTOR', label: 'Kantor Pemerintahan', prefix: 'B/470' },
+];
+
+export const WARGA_DECLARATION_TEXT =
+  'Saya menyatakan dengan sebenar-benarnya bahwa seluruh data dan dokumen yang saya unggah adalah benar, sah, dan sesuai dengan keadaan sebenarnya. Apabila di kemudian hari ditemukan ketidakbenaran data atau pemalsuan dokumen, saya bersedia mempertanggungjawabkannya secara hukum sesuai ketentuan Undang-Undang Nomor 23 Tahun 2006 jo. Undang-Undang Nomor 24 Tahun 2013 tentang Administrasi Kependudukan, Kitab Undang-Undang Hukum Pidana (KUHP) Pasal 242 dan Pasal 263 tentang Keterangan Palsu dan Pemalsuan Surat, serta Undang-Undang Informasi dan Transaksi Elektronik (UU ITE) yang berlaku.';
+
+export const RT_DECLARATION_TEXT =
+  'Saya selaku Ketua RT menyatakan telah memeriksa identitas dan kelengkapan berkas pemohon di wilayah RT saya, dan membenarkan bahwa yang bersangkutan benar berdomisili serta layak diproses sesuai kondisi sebenarnya.';
+
+export const RW_DECLARATION_TEXT =
+  'Saya selaku Ketua RW menyatakan telah meninjau hasil verifikasi Ketua RT beserta kelengkapan berkas pemohon di wilayah RW saya, dan menyetujui permohonan ini untuk diteruskan ke Front Office Kelurahan Mekarsari.';
+
+export const LETTER_DEFINITIONS: LetterDefinition[] = [
+  {
+    code: 'F.07',
+    shortName: 'Pengantar BPJS / KIS PBI',
+    fullName: 'SURAT PENGANTAR BPJS/KIS PBI',
+    documentTitle: 'SURAT KETERANGAN',
+    numberPrefix: 'B/045.2',
+    description: 'Pengantar kepesertaan PBI JKN / KIS ke Dinas Sosial P3A Kota Banjar.',
+    defaultKeperluan: 'Melengkapi Persyaratan Kepesertaan PBI JKN ke Dinas Sosial P3A Kota Banjar',
+    defaultSignatoryId: 'LURAH',
+    hasFamilyTable: true,
+    fields: [
+      { key: 'nama', label: 'Nama Lengkap', type: 'text', required: true },
+      { key: 'nik', label: 'NIK', type: 'text', required: true, placeholder: '16 digit NIK' },
+      { key: 'ttl', label: 'Tempat / Tgl. Lahir', type: 'text', required: true, placeholder: 'Banjar, 15 Agustus 1990' },
+      { key: 'jenisKelamin', label: 'Jenis Kelamin', type: 'select', required: true, options: JENIS_KELAMIN_OPTIONS },
+      { key: 'statusPerkawinan', label: 'Status Perkawinan', type: 'select', required: true, options: STATUS_PERKAWINAN_OPTIONS },
+      { key: 'agama', label: 'Agama', type: 'select', required: true, options: AGAMA_OPTIONS, defaultValue: 'Islam' },
+      { key: 'pekerjaan', label: 'Pekerjaan', type: 'text', required: true },
+      { key: 'alamatDetail', label: 'Alamat Jalan / Dusun', type: 'text', required: true, placeholder: 'Contoh: Jl. Gotong Royong' },
+      { key: 'keperluan', label: 'Keperluan', type: 'text', required: true, defaultValue: 'Melengkapi Persyaratan Kepesertaan PBI JKN ke Dinas Sosial P3A Kota Banjar' },
+    ],
+  },
+  {
+    code: 'F.09',
+    shortName: 'Keterangan Kematian',
+    fullName: 'SURAT KETERANGAN KEMATIAN',
+    documentTitle: 'KETERANGAN KEMATIAN',
+    numberPrefix: 'B/474.3',
+    description: 'Format resmi 3 kolom rangkap (UNTUK YANG BERSANGKUTAN) lanskap.',
+    defaultKeperluan: 'Administrasi Kependudukan / Akta Kematian',
+    defaultSignatoryId: 'SEKLUR',
+    isLandscapeThreeCol: true,
+    fields: [
+      { key: 'jenazahNama', label: 'Nama Lengkap Jenazah', type: 'text', required: true, section: 'JENAZAH' },
+      { key: 'jenazahNik', label: 'NIK Jenazah', type: 'text', required: true, section: 'JENAZAH', placeholder: '16 digit NIK' },
+      { key: 'jenazahTtl', label: 'Tempat / Tgl. Lahir Jenazah', type: 'text', required: true, section: 'JENAZAH', placeholder: 'Banjar, 10 Mei 1955' },
+      { key: 'jenazahJk', label: 'Jenis Kelamin', type: 'select', required: true, section: 'JENAZAH', options: JENIS_KELAMIN_OPTIONS },
+      { key: 'jenazahAgama', label: 'Agama', type: 'select', required: true, section: 'JENAZAH', options: AGAMA_OPTIONS, defaultValue: 'Islam' },
+      { key: 'jenazahPekerjaan', label: 'Pekerjaan Terakhir', type: 'text', required: true, section: 'JENAZAH' },
+      { key: 'jenazahAlamat', label: 'Alamat Lengkap Jenazah', type: 'text', required: true, section: 'JENAZAH' },
+      { key: 'hariTanggalWafat', label: 'Hari / Tanggal Meninggal', type: 'text', required: true, section: 'KEMATIAN', placeholder: 'Senin, 12 Desember 2026' },
+      { key: 'waktuWafat', label: 'Waktu Meninggal (WIB)', type: 'text', required: true, section: 'KEMATIAN', placeholder: '06.30' },
+      { key: 'tempatWafat', label: 'Meninggal Di', type: 'text', required: true, section: 'KEMATIAN', placeholder: 'RSUD Kota Banjar / Rumah' },
+      { key: 'penyebabWafat', label: 'Dikarenakan', type: 'text', required: true, section: 'KEMATIAN', placeholder: 'Sakit / Usia Lanjut' },
+      { key: 'dimakamkanDi', label: 'Dimakamkan Di', type: 'text', required: true, section: 'KEMATIAN', placeholder: 'TPU Lingkungan Sukarame' },
+      { key: 'pelaporNama', label: 'Nama Pelapor', type: 'text', required: true, section: 'PELAPOR' },
+      { key: 'pelaporNik', label: 'NIK Pelapor', type: 'text', required: true, section: 'PELAPOR' },
+      { key: 'pelaporTtl', label: 'Tempat / Tgl. Lahir Pelapor', type: 'text', required: true, section: 'PELAPOR' },
+      { key: 'pelaporPekerjaan', label: 'Pekerjaan Pelapor', type: 'text', required: true, section: 'PELAPOR' },
+      { key: 'pelaporAlamat', label: 'Alamat Pelapor', type: 'text', required: true, section: 'PELAPOR' },
+      { key: 'hubunganPelapor', label: 'Hubungan dengan Almarhum/ah', type: 'text', required: true, section: 'PELAPOR', placeholder: 'Anak Kandung / Istri / Suami' },
+    ],
+  },
+  {
+    code: 'F.11',
+    shortName: 'Domisili Penduduk',
+    fullName: 'SURAT KETERANGAN DOMISILI PENDUDUK',
+    documentTitle: 'SURAT KETERANGAN DOMISILI',
+    numberPrefix: 'B/470',
+    description: 'Keterangan tempat tinggal warga penduduk Kelurahan Mekarsari.',
+    defaultKeperluan: 'Melengkapi Persyaratan Administrasi',
+    defaultSignatoryId: 'KASI_PEMERINTAHAN',
+    fields: [
+      { key: 'nama', label: 'Nama Lengkap', type: 'text', required: true },
+      { key: 'nik', label: 'NIK', type: 'text', required: true },
+      { key: 'ttl', label: 'Tempat / Tgl. Lahir', type: 'text', required: true },
+      { key: 'jenisKelamin', label: 'Jenis Kelamin', type: 'select', required: true, options: JENIS_KELAMIN_OPTIONS },
+      { key: 'statusPerkawinan', label: 'Status Perkawinan', type: 'select', required: true, options: STATUS_PERKAWINAN_OPTIONS },
+      { key: 'agama', label: 'Agama', type: 'select', required: true, options: AGAMA_OPTIONS, defaultValue: 'Islam' },
+      { key: 'pekerjaan', label: 'Pekerjaan', type: 'text', required: true },
+      { key: 'alamatDetail', label: 'Alamat Jalan / Dusun', type: 'text', required: true },
+      { key: 'keperluan', label: 'Keperluan', type: 'text', required: true, defaultValue: 'Melengkapi Persyaratan Administrasi' },
+    ],
+  },
+  {
+    code: 'F.13',
+    shortName: 'Domisili Lembaga / PT / CV',
+    fullName: 'SURAT KETERANGAN DOMISILI LEMBAGA, YAYASAN, DAN PERUSAHAAN',
+    documentTitle: 'SURAT KETERANGAN DOMISILI',
+    numberPrefix: 'B/045.2',
+    description: 'Mendukung format PT, CV, Lembaga/Yayasan, Sekolah, dan Kantor Pemerintahan.',
+    defaultKeperluan: 'Melengkapi Persyaratan Administrasi',
+    defaultSignatoryId: 'KASI_PEMERINTAHAN',
+    hasF13SubTypes: true,
+    fields: [
+      { key: 'namaEntitas', label: 'Nama PT', type: 'text', required: true, f13SubTypes: ['PT'] },
+      { key: 'namaEntitas', label: 'Nama CV', type: 'text', required: true, f13SubTypes: ['CV'] },
+      { key: 'namaEntitas', label: 'Nama Lembaga / Yayasan', type: 'text', required: true, f13SubTypes: ['LEMBAGA'] },
+      { key: 'namaEntitas', label: 'Nama Sekolah', type: 'text', required: true, f13SubTypes: ['SEKOLAH'] },
+      { key: 'namaEntitas', label: 'Nama Kantor Pemerintahan', type: 'text', required: true, f13SubTypes: ['KANTOR'] },
+      { key: 'pimpinan', label: 'Direktur', type: 'text', required: true, f13SubTypes: ['PT', 'CV'] },
+      { key: 'ketua', label: 'Ketua', type: 'text', required: true, f13SubTypes: ['LEMBAGA'] },
+      { key: 'sekretaris', label: 'Sekretaris', type: 'text', required: true, f13SubTypes: ['LEMBAGA'] },
+      { key: 'bendahara', label: 'Bendahara', type: 'text', required: true, f13SubTypes: ['LEMBAGA'] },
+      { key: 'pimpinan', label: 'Kepala Sekolah', type: 'text', required: true, f13SubTypes: ['SEKOLAH'] },
+      { key: 'npsn', label: 'NPSN', type: 'text', required: true, f13SubTypes: ['SEKOLAH'] },
+      { key: 'pimpinan', label: 'Kepala Dinas / Kantor', type: 'text', required: true, f13SubTypes: ['KANTOR'] },
+      { key: 'alamatDetail', label: 'Alamat Lengkap', type: 'text', required: true, placeholder: 'Jl. Tentara Pelajar No. ...' },
+      { key: 'keperluan', label: 'Keperluan', type: 'text', required: true, defaultValue: 'Melengkapi Persyaratan Administrasi' },
+    ],
+  },
+  {
+    code: 'F.19',
+    shortName: 'Belum Menikah',
+    fullName: 'SURAT KETERANGAN BELUM MENIKAH',
+    documentTitle: 'SURAT KETERANGAN BELUM MENIKAH',
+    numberPrefix: 'B/045.2',
+    description: 'Keterangan bahwa warga benar berstatus belum pernah menikah.',
+    defaultKeperluan: 'Melengkapi Persyaratan Administrasi',
+    defaultSignatoryId: 'KASI_PEMERINTAHAN',
+    fields: [
+      { key: 'nama', label: 'Nama Lengkap', type: 'text', required: true },
+      { key: 'nik', label: 'NIK', type: 'text', required: true },
+      { key: 'ttl', label: 'Tempat / Tgl. Lahir', type: 'text', required: true },
+      { key: 'jenisKelamin', label: 'Jenis Kelamin', type: 'select', required: true, options: JENIS_KELAMIN_OPTIONS },
+      { key: 'agama', label: 'Agama', type: 'select', required: true, options: AGAMA_OPTIONS, defaultValue: 'Islam' },
+      { key: 'pekerjaan', label: 'Pekerjaan', type: 'text', required: true },
+      { key: 'alamatDetail', label: 'Alamat Jalan / Dusun', type: 'text', required: true },
+      { key: 'keperluan', label: 'Keperluan', type: 'text', required: true, defaultValue: 'Melengkapi Persyaratan Administrasi' },
+    ],
+  },
+  {
+    code: 'F.20',
+    shortName: 'Janda / Duda',
+    fullName: 'SURAT KETERANGAN JANDA / DUDA',
+    documentTitle: 'SURAT KETERANGAN',
+    numberPrefix: 'B/045.2',
+    description: 'Keterangan status Janda atau Duda sesuai surat keterangan RT/RW.',
+    defaultKeperluan: 'Melengkapi Persyaratan Administrasi ke ',
+    defaultSignatoryId: 'LURAH',
+    fields: [
+      { key: 'nama', label: 'Nama Lengkap', type: 'text', required: true },
+      { key: 'nik', label: 'NIK', type: 'text', required: true },
+      { key: 'ttl', label: 'Tempat / Tgl. Lahir', type: 'text', required: true },
+      { key: 'jenisKelamin', label: 'Jenis Kelamin', type: 'select', required: true, options: JENIS_KELAMIN_OPTIONS },
+      { key: 'pekerjaan', label: 'Pekerjaan', type: 'text', required: true },
+      { key: 'agama', label: 'Agama', type: 'select', required: true, options: AGAMA_OPTIONS, defaultValue: 'Islam' },
+      { key: 'statusJandaDuda', label: 'Status Keterangan', type: 'select', required: true, options: ['Janda', 'Duda'] },
+      { key: 'alamatDetail', label: 'Alamat Jalan / Dusun', type: 'text', required: true },
+      { key: 'keperluan', label: 'Keperluan', type: 'text', required: true, defaultValue: 'Melengkapi Persyaratan Administrasi' },
+    ],
+  },
+  {
+    code: 'F.22',
+    shortName: 'SKTM Sekolah',
+    fullName: 'SURAT KETERANGAN TIDAK MAMPU (SKTM SEKOLAH)',
+    documentTitle: 'SURAT KETERANGAN TIDAK MAMPU',
+    numberPrefix: 'B/460',
+    description: 'Keterangan keluarga tidak mampu untuk keperluan pendidikan/beasiswa.',
+    defaultKeperluan: 'Melengkapi Persyaratan Administrasi ke Sekolah / Kampus',
+    defaultSignatoryId: 'KASI_KESMAS',
+    fields: [
+      { key: 'nama', label: 'Nama Orang Tua / Wali', type: 'text', required: true, section: 'ORANG_TUA' },
+      { key: 'ttl', label: 'Tempat / Tgl. Lahir Orang Tua', type: 'text', required: true, section: 'ORANG_TUA' },
+      { key: 'jenisKelamin', label: 'Jenis Kelamin Orang Tua', type: 'select', required: true, section: 'ORANG_TUA', options: JENIS_KELAMIN_OPTIONS },
+      { key: 'agama', label: 'Agama Orang Tua', type: 'select', required: true, section: 'ORANG_TUA', options: AGAMA_OPTIONS, defaultValue: 'Islam' },
+      { key: 'statusPerkawinan', label: 'Status Perkawinan', type: 'select', required: true, section: 'ORANG_TUA', options: STATUS_PERKAWINAN_OPTIONS },
+      { key: 'pekerjaan', label: 'Pekerjaan Orang Tua', type: 'text', required: true, section: 'ORANG_TUA' },
+      { key: 'alamatDetail', label: 'Alamat Orang Tua', type: 'text', required: true, section: 'ORANG_TUA' },
+      { key: 'anakNama', label: 'Nama Lengkap Anak / Siswa', type: 'text', required: true, section: 'ANAK' },
+      { key: 'anakNik', label: 'NIK Anak / Siswa', type: 'text', required: true, section: 'ANAK' },
+      { key: 'anakTtl', label: 'Tempat / Tgl. Lahir Anak', type: 'text', required: true, section: 'ANAK' },
+      { key: 'anakJk', label: 'Jenis Kelamin Anak', type: 'select', required: true, section: 'ANAK', options: JENIS_KELAMIN_OPTIONS },
+      { key: 'anakAlamat', label: 'Alamat Anak / Siswa', type: 'text', required: true, section: 'ANAK' },
+      { key: 'keperluan', label: 'Keperluan (Tujuan Instansi / Sekolah)', type: 'text', required: true, section: 'UTAMA', defaultValue: 'Melengkapi Persyaratan Administrasi ke ' },
+    ],
+  },
+  {
+    code: 'F.23',
+    shortName: 'Keterangan Penghasilan',
+    fullName: 'SURAT KETERANGAN PENGHASILAN',
+    documentTitle: 'SURAT KETERANGAN PENGHASILAN',
+    numberPrefix: 'B/045.2',
+    description: 'Pernyataan nominal penghasilan bulanan beserta teks terbilang otomatis.',
+    defaultKeperluan: 'Melengkapi Persyaratan Administrasi ke ',
+    defaultSignatoryId: 'KASI_EKBANG',
+    fields: [
+      { key: 'nama', label: 'Nama Lengkap', type: 'text', required: true },
+      { key: 'nik', label: 'NIK', type: 'text', required: true },
+      { key: 'ttl', label: 'Tempat / Tgl. Lahir', type: 'text', required: true },
+      { key: 'jenisKelamin', label: 'Jenis Kelamin', type: 'select', required: true, options: JENIS_KELAMIN_OPTIONS },
+      { key: 'agama', label: 'Agama', type: 'select', required: true, options: AGAMA_OPTIONS, defaultValue: 'Islam' },
+      { key: 'pekerjaan', label: 'Pekerjaan', type: 'text', required: true },
+      { key: 'alamatDetail', label: 'Alamat Jalan / Dusun', type: 'text', required: true },
+      { key: 'penghasilanNominal', label: 'Penghasilan per Bulan (Rp)', type: 'number', required: true, placeholder: '1500000' },
+      { key: 'penghasilanTerbilang', label: 'Terbilang (otomatis jika dikosongkan)', type: 'text', required: false, placeholder: 'Satu Juta Lima Ratus Ribu Rupiah' },
+      { key: 'keperluan', label: 'Keperluan', type: 'text', required: true, defaultValue: 'Melengkapi Persyaratan Administrasi ke ' },
+    ],
+  },
+  {
+    code: 'F.24',
+    shortName: 'Keterangan Usaha',
+    fullName: 'SURAT KETERANGAN USAHA',
+    documentTitle: 'SURAT KETERANGAN USAHA',
+    numberPrefix: 'B/500',
+    description: 'Keterangan kepemilikan usaha warga untuk perbankan, UMKM, atau administrasi.',
+    defaultKeperluan: 'Melengkapi Persyaratan Administrasi',
+    defaultSignatoryId: 'KASI_EKBANG',
+    fields: [
+      { key: 'nama', label: 'Nama Lengkap', type: 'text', required: true },
+      { key: 'nik', label: 'NIK', type: 'text', required: true },
+      { key: 'ttl', label: 'Tempat / Tgl. Lahir', type: 'text', required: true },
+      { key: 'jenisKelamin', label: 'Jenis Kelamin', type: 'select', required: true, options: JENIS_KELAMIN_OPTIONS },
+      { key: 'agama', label: 'Agama', type: 'select', required: true, options: AGAMA_OPTIONS, defaultValue: 'Islam' },
+      { key: 'statusPerkawinan', label: 'Status Perkawinan', type: 'select', required: true, options: STATUS_PERKAWINAN_OPTIONS },
+      { key: 'pekerjaan', label: 'Pekerjaan', type: 'text', required: true },
+      { key: 'alamatDetail', label: 'Alamat Jalan / Dusun', type: 'text', required: true },
+      { key: 'bidangUsaha', label: 'Bidang / Jenis Usaha', type: 'text', required: true, placeholder: 'Warung Sembako / Kuliner / Bengkel' },
+      { key: 'keperluan', label: 'Keperluan', type: 'text', required: true, defaultValue: 'Melengkapi Persyaratan Administrasi' },
+    ],
+  },
+  {
+    code: 'F.27',
+    shortName: 'Belum Memiliki Rumah',
+    fullName: 'SURAT KETERANGAN BELUM MEMILIKI RUMAH',
+    documentTitle: 'SURAT KETERANGAN BELUM MEMILIKI RUMAH',
+    numberPrefix: 'B/045.2',
+    description: 'Keterangan untuk persyaratan KPR subsidi atau bantuan perumahan.',
+    defaultKeperluan: 'Melengkapi Persyaratan KPR / Bantuan Perumahan',
+    defaultSignatoryId: 'KASI_PEMERINTAHAN',
+    fields: [
+      { key: 'nama', label: 'Nama Lengkap', type: 'text', required: true },
+      { key: 'nik', label: 'NIK', type: 'text', required: true },
+      { key: 'ttl', label: 'Tempat / Tgl. Lahir', type: 'text', required: true },
+      { key: 'jenisKelamin', label: 'Jenis Kelamin', type: 'select', required: true, options: JENIS_KELAMIN_OPTIONS },
+      { key: 'statusPerkawinan', label: 'Status Perkawinan', type: 'select', required: true, options: STATUS_PERKAWINAN_OPTIONS },
+      { key: 'agama', label: 'Agama', type: 'select', required: true, options: AGAMA_OPTIONS, defaultValue: 'Islam' },
+      { key: 'pekerjaan', label: 'Pekerjaan', type: 'text', required: true },
+      { key: 'alamatDetail', label: 'Alamat Jalan / Dusun', type: 'text', required: true },
+      { key: 'keperluan', label: 'Keperluan', type: 'text', required: true, defaultValue: 'Melengkapi Persyaratan KPR / Bantuan Perumahan' },
+    ],
+  },
+  {
+    code: 'F.28',
+    shortName: 'Domisili Usaha',
+    fullName: 'SURAT KETERANGAN DOMISILI USAHA',
+    documentTitle: 'SURAT KETERANGAN DOMISILI USAHA',
+    numberPrefix: 'B/500',
+    description: 'Keterangan lokasi/alamat usaha yang berada di wilayah Kelurahan Mekarsari.',
+    defaultKeperluan: 'Melengkapi Persyaratan Perizinan / Administrasi Usaha',
+    defaultSignatoryId: 'KASI_EKBANG',
+    fields: [
+      { key: 'nama', label: 'Nama Pemilik Usaha', type: 'text', required: true },
+      { key: 'nik', label: 'NIK Pemilik', type: 'text', required: true },
+      { key: 'ttl', label: 'Tempat / Tgl. Lahir', type: 'text', required: true },
+      { key: 'pekerjaan', label: 'Pekerjaan', type: 'text', required: true },
+      { key: 'namaUsaha', label: 'Nama Usaha', type: 'text', required: true },
+      { key: 'bidangUsaha', label: 'Bidang / Jenis Usaha', type: 'text', required: true },
+      { key: 'alamatUsaha', label: 'Alamat Tempat Usaha', type: 'text', required: true },
+      { key: 'alamatDetail', label: 'Alamat Pemilik', type: 'text', required: true },
+      { key: 'keperluan', label: 'Keperluan', type: 'text', required: true, defaultValue: 'Melengkapi Persyaratan Perizinan / Administrasi Usaha' },
+    ],
+  },
+  {
+    code: 'F.38',
+    shortName: 'Belum Bekerja',
+    fullName: 'SURAT KETERANGAN BELUM BEKERJA',
+    documentTitle: 'SURAT KETERANGAN BELUM BEKERJA',
+    numberPrefix: 'B/045.2',
+    description: 'Keterangan bahwa warga penduduk Kelurahan Mekarsari saat ini belum bekerja.',
+    defaultKeperluan: 'Melengkapi Persyaratan Administrasi',
+    defaultSignatoryId: 'KASI_KESMAS',
+    fields: [
+      { key: 'nama', label: 'Nama Lengkap', type: 'text', required: true },
+      { key: 'nik', label: 'NIK', type: 'text', required: true },
+      { key: 'ttl', label: 'Tempat / Tgl. Lahir', type: 'text', required: true },
+      { key: 'statusPerkawinan', label: 'Status Perkawinan', type: 'select', required: true, options: STATUS_PERKAWINAN_OPTIONS },
+      { key: 'jenisKelamin', label: 'Jenis Kelamin', type: 'select', required: true, options: JENIS_KELAMIN_OPTIONS },
+      { key: 'agama', label: 'Agama', type: 'select', required: true, options: AGAMA_OPTIONS, defaultValue: 'Islam' },
+      { key: 'pekerjaan', label: 'Pekerjaan Saat Ini', type: 'text', required: true, defaultValue: 'Belum/Tidak Bekerja' },
+      { key: 'alamatDetail', label: 'Alamat Jalan / Dusun', type: 'text', required: true },
+      { key: 'keperluan', label: 'Keperluan', type: 'text', required: true, defaultValue: 'Melengkapi Persyaratan Administrasi' },
+    ],
+  },
+];
+
+export const LETTER_MAP: Record<LetterCode, LetterDefinition> = LETTER_DEFINITIONS.reduce(
+  (acc, def) => {
+    acc[def.code] = def;
+    return acc;
+  },
+  {} as Record<LetterCode, LetterDefinition>
+);
+
+export function formatIndonesianDate(isoDate?: string): string {
+  const date = isoDate ? new Date(isoDate) : new Date();
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('id-ID', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+  }).format(date);
+}
+
+export function formatDateTimeId(isoDate?: string): string {
+  const date = isoDate ? new Date(isoDate) : new Date();
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
+
+export function getFullAddress(
+  alamatDetail: string | undefined,
+  lingkungan: string,
+  rt: string,
+  rw: string,
+  includeKelurahan = false
+): string {
+  const parts: string[] = [];
+  if (alamatDetail && alamatDetail.trim()) parts.push(alamatDetail.trim());
+  if (lingkungan && lingkungan.trim()) parts.push(`Lingk. ${lingkungan.trim()}`);
+  parts.push(`RT. ${rt.padStart(3, '0')} RW. ${rw.padStart(3, '0')}`);
+  if (includeKelurahan) parts.push(KELURAHAN_INFO.wilayahSuffix);
+  return parts.join(' ');
+}
+
+export function getLetterNumber(
+  letterCode: LetterCode,
+  sequenceNumber: string,
+  createdAt: string,
+  f13SubType?: F13SubType
+): string {
+  const def = LETTER_MAP[letterCode];
+  let prefix = def.numberPrefix;
+  if (letterCode === 'F.13' && f13SubType) {
+    const found = F13_SUBTYPES.find((s) => s.value === f13SubType);
+    if (found) prefix = found.prefix;
+  }
+  const year = new Date(createdAt).getFullYear() || new Date().getFullYear();
+  return `${prefix} / ${sequenceNumber} / Kel.Mks / ${year}`;
+}
+
+export function numberToIndonesianWords(num: number): string {
+  if (!Number.isFinite(num) || num <= 0) return 'Nol';
+  const units = [
+    '',
+    'Satu',
+    'Dua',
+    'Tiga',
+    'Empat',
+    'Lima',
+    'Enam',
+    'Tujuh',
+    'Delapan',
+    'Sembilan',
+    'Sepuluh',
+    'Sebelas',
+  ];
+  const convert = (n: number): string => {
+    if (n < 12) return units[n];
+    if (n < 20) return `${units[n - 10]} Belas`;
+    if (n < 100) return `${units[Math.floor(n / 10)]} Puluh ${convert(n % 10)}`.trim();
+    if (n < 200) return `Seratus ${convert(n - 100)}`.trim();
+    if (n < 1000) return `${units[Math.floor(n / 100)]} Ratus ${convert(n % 100)}`.trim();
+    if (n < 2000) return `Seribu ${convert(n - 1000)}`.trim();
+    if (n < 1000000) return `${convert(Math.floor(n / 1000))} Ribu ${convert(n % 1000)}`.trim();
+    if (n < 1000000000) return `${convert(Math.floor(n / 1000000))} Juta ${convert(n % 1000000)}`.trim();
+    if (n < 1000000000000) return `${convert(Math.floor(n / 1000000000))} Miliar ${convert(n % 1000000000)}`.trim();
+    return String(n);
+  };
+  return `${convert(Math.floor(num))} Rupiah`;
+}
+
+export function formatRupiah(value: string | number | undefined): string {
+  const numeric = Number(String(value ?? '').replace(/[^\d]/g, ''));
+  if (!Number.isFinite(numeric) || numeric <= 0) return '-';
+  return new Intl.NumberFormat('id-ID').format(numeric);
+}
+
+export function buildWhatsAppLink(phone: string, message: string): string {
+  const clean = phone.replace(/[^\d]/g, '');
+  let normalized = clean;
+  if (normalized.startsWith('0')) {
+    normalized = `62${normalized.slice(1)}`;
+  } else if (normalized.startsWith('8')) {
+    normalized = `62${normalized}`;
+  }
+  return `https://wa.me/${normalized}?text=${encodeURIComponent(message)}`;
+}
+
+export function buildStatusWhatsAppMessage(app: {
+  ticketNumber: string;
+  letterTitle: string;
+  letterCode: LetterCode;
+  applicantName: string;
+  status: ApplicationStatus;
+  rejectionReason?: string;
+}): string {
+  const statusInfo = STATUS_LABELS[app.status];
+  let extra = '';
+  if (app.status === 'READY_TO_PRINT') {
+    extra =
+      '\n\nBerkas surat Anda telah disetujui dan siap dicetak/diambil di loket Front Office Kelurahan Mekarsari (Jl. Tentara Pelajar No. 12, Banjar) pada jam kerja pelayanan.';
+  } else if (app.status === 'COMPLETED') {
+    extra = '\n\nSurat keterangan Anda telah selesai dicetak dan diserahkan. Terima kasih telah menggunakan LANTERA Kelurahan Mekarsari.';
+  } else if (app.status.startsWith('REJECTED')) {
+    extra = `\n\nCatatan perbaikan: ${app.rejectionReason || 'Mohon lengkapi berkas sesuai ketentuan.'}\nSilakan masuk kembali ke LANTERA untuk memperbaiki dan mengajukan ulang.`;
+  } else {
+    extra = '\n\nMohon pantau perkembangan status berkas secara berkala melalui portal LANTERA Kelurahan Mekarsari.';
+  }
+  return `Yth. Bapak/Ibu ${app.applicantName},\n\nInformasi layanan *LANTERA Kelurahan Mekarsari*:\n• Nomor Tiket: ${app.ticketNumber}\n• Jenis Surat: ${app.letterCode} - ${app.letterTitle}\n• Status Terkini: *${statusInfo.label}*${extra}\n\nSalam hormat,\nKelurahan Mekarsari, Kota Banjar`;
+}

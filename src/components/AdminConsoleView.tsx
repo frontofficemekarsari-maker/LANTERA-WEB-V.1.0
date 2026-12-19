@@ -13,14 +13,18 @@ import { Check, Download, Plus, RefreshCw, Trash2, UserPlus } from 'lucide-react
 import * as XLSX from 'xlsx';
 import {
   formatDateTimeId,
+  getLingkunganForRw,
+  getRtOptionsForRw,
+  getRwOptionsForLingkungan,
   LETTER_DEFINITIONS,
   LINGKUNGAN_OPTIONS,
   ROLE_LABELS,
-  RT_OPTIONS,
   RW_OPTIONS,
   SIGNATORIES,
   SIGNATORY_LIST,
   STATUS_LABELS,
+  WILAYAH_DIRECTORY,
+  type WilayahOfficial,
 } from '../constants/lantera';
 import { api } from '../lib/api';
 import type {
@@ -75,6 +79,38 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   const [staffNotice, setStaffNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [resettingUser, setResettingUser] = useState<StaffAccountSummary | null>(null);
   const [resetNewPassword, setResetNewPassword] = useState('');
+  const [dirSearch, setDirSearch] = useState('');
+  const [dirFilter, setDirFilter] = useState<'ALL' | 'RW' | 'RT'>('ALL');
+
+  const filteredDirectory = useMemo(() => {
+    const q = dirSearch.trim().toLowerCase();
+    return WILAYAH_DIRECTORY.filter((w) => {
+      if (dirFilter !== 'ALL' && w.role !== dirFilter) return false;
+      if (!q) return true;
+      return (
+        w.kodeWilayah.toLowerCase().includes(q) ||
+        w.nama.toLowerCase().includes(q) ||
+        w.jabatan.toLowerCase().includes(q) ||
+        w.noHp.toLowerCase().includes(q) ||
+        getLingkunganForRw(w.rw).toLowerCase().includes(q)
+      );
+    });
+  }, [dirSearch, dirFilter]);
+
+  const handlePrefillFromDirectory = (entry: WilayahOfficial) => {
+    setShowAddStaff(true);
+    setNewRole(entry.role === 'RW' ? 'KETUA_RW' : 'KETUA_RT');
+    setNewRw(entry.rw);
+    setNewLingk(getLingkunganForRw(entry.rw));
+    setNewRt(entry.rt || '001');
+    setNewDisplayName(entry.nama);
+    setNewPhone(entry.noHp);
+    setNewUsername(
+      entry.role === 'RW' ? `rw${entry.rw}` : `rw${entry.rw}_rt${entry.rt || '001'}`
+    );
+    setNewPassword('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const filteredApps = useMemo(() => {
     return applications.filter((a) => {
@@ -444,35 +480,49 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
               {(newRole === 'KETUA_RT' || newRole === 'KETUA_RW') && (
                 <>
-                  {newRole === 'KETUA_RT' && (
-                    <select
-                      value={newRt}
-                      onChange={(e) => setNewRt(e.target.value)}
-                      className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg font-mono"
-                    >
-                      {RT_OPTIONS.map((r) => (
-                        <option key={r} value={r}>RT {r}</option>
-                      ))}
-                    </select>
-                  )}
-                  <select
-                    value={newRw}
-                    onChange={(e) => setNewRw(e.target.value)}
-                    className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg font-mono"
-                  >
-                    {RW_OPTIONS.map((r) => (
-                      <option key={r} value={r}>RW {r}</option>
-                    ))}
-                  </select>
                   <select
                     value={newLingk}
-                    onChange={(e) => setNewLingk(e.target.value)}
+                    onChange={(e) => {
+                      const nextLingk = e.target.value;
+                      setNewLingk(nextLingk);
+                      const allowedRws = getRwOptionsForLingkungan(nextLingk);
+                      const nextRw = allowedRws.includes(newRw) ? newRw : allowedRws[0] || '001';
+                      setNewRw(nextRw);
+                      const allowedRts = getRtOptionsForRw(nextRw);
+                      if (!allowedRts.includes(newRt)) setNewRt(allowedRts[0] || '001');
+                    }}
                     className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
                   >
                     {LINGKUNGAN_OPTIONS.map((l) => (
                       <option key={l} value={l}>Lingk. {l}</option>
                     ))}
                   </select>
+                  <select
+                    value={newRw}
+                    onChange={(e) => {
+                      const nextRw = e.target.value;
+                      setNewRw(nextRw);
+                      setNewLingk(getLingkunganForRw(nextRw));
+                      const allowedRts = getRtOptionsForRw(nextRw);
+                      if (!allowedRts.includes(newRt)) setNewRt(allowedRts[0] || '001');
+                    }}
+                    className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg font-mono"
+                  >
+                    {getRwOptionsForLingkungan(newLingk).map((r) => (
+                      <option key={r} value={r}>RW {r}</option>
+                    ))}
+                  </select>
+                  {newRole === 'KETUA_RT' && (
+                    <select
+                      value={newRt}
+                      onChange={(e) => setNewRt(e.target.value)}
+                      className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg font-mono"
+                    >
+                      {getRtOptionsForRw(newRw).map((r) => (
+                        <option key={r} value={r}>RT {r}</option>
+                      ))}
+                    </select>
+                  )}
                 </>
               )}
 
@@ -681,6 +731,98 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
             </div>
           )}
         </section>
+
+        {/* Official Directory of 25 RW & 99 RT */}
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Direktori Ketua RW & RT Kelurahan Mekarsari
+              </h3>
+              <p className="text-xs text-slate-500">
+                5 Lingkungan · 25 RW · 99 RT. Klik &ldquo;Buat Akun&rdquo; untuk mengisi formulir akun petugas secara otomatis.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                {(['ALL', 'RW', 'RT'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setDirFilter(f)}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-md ${
+                      dirFilter === f
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {f === 'ALL' ? 'Semua (124)' : f === 'RW' ? 'RW (25)' : 'RT (99)'}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={dirSearch}
+                onChange={(e) => setDirSearch(e.target.value)}
+                placeholder="Cari kode, nama, no. HP..."
+                className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg w-48"
+              />
+            </div>
+          </div>
+          <div className="overflow-x-auto max-h-96 overflow-y-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
+                <tr>
+                  <th className="px-4 py-2.5 font-semibold">Kode</th>
+                  <th className="px-4 py-2.5 font-semibold">Lingkungan</th>
+                  <th className="px-4 py-2.5 font-semibold">Jabatan</th>
+                  <th className="px-4 py-2.5 font-semibold">Nama</th>
+                  <th className="px-4 py-2.5 font-semibold">No. HP</th>
+                  <th className="px-4 py-2.5 font-semibold text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredDirectory.map((entry) => {
+                  const suggestedUsername =
+                    entry.role === 'RW'
+                      ? `rw${entry.rw}`
+                      : `rw${entry.rw}_rt${entry.rt || '001'}`;
+                  const alreadyExists = staffList.some(
+                    (s) => s.username.toLowerCase() === suggestedUsername.toLowerCase()
+                  );
+                  return (
+                    <tr key={entry.kodeWilayah} className="hover:bg-slate-50">
+                      <td className="px-4 py-2 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                        {entry.kodeWilayah}
+                      </td>
+                      <td className="px-4 py-2 text-slate-600 whitespace-nowrap">
+                        {getLingkunganForRw(entry.rw)}
+                      </td>
+                      <td className="px-4 py-2 text-slate-700 whitespace-nowrap">{entry.jabatan}</td>
+                      <td className="px-4 py-2 text-slate-900">{entry.nama}</td>
+                      <td className="px-4 py-2 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                        {entry.noHp || '-'}
+                      </td>
+                      <td className="px-4 py-2 text-right whitespace-nowrap">
+                        {alreadyExists ? (
+                          <span className="text-emerald-700 font-semibold">Terdaftar</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handlePrefillFromDirectory(entry)}
+                            className="px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100"
+                          >
+                            Buat Akun
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
       </div>
     );
   }
@@ -761,29 +903,45 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
           </div>
 
           <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">RW</label>
-            <select
-              value={filterRw}
-              onChange={(e) => setFilterRw(e.target.value)}
-              className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-mono"
-            >
-              <option value="ALL">Semua</option>
-              {RW_OPTIONS.map((r) => (
-                <option key={r} value={r}>RW {r}</option>
-              ))}
-            </select>
-          </div>
-
-          <div>
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">Lingkungan</label>
             <select
               value={filterLingk}
-              onChange={(e) => setFilterLingk(e.target.value)}
+              onChange={(e) => {
+                const nextLingk = e.target.value;
+                setFilterLingk(nextLingk);
+                if (
+                  nextLingk !== 'ALL' &&
+                  filterRw !== 'ALL' &&
+                  !getRwOptionsForLingkungan(nextLingk).includes(filterRw)
+                ) {
+                  setFilterRw('ALL');
+                }
+              }}
               className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
             >
               <option value="ALL">Semua</option>
               {LINGKUNGAN_OPTIONS.map((l) => (
                 <option key={l} value={l}>{l}</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">RW</label>
+            <select
+              value={filterRw}
+              onChange={(e) => {
+                const nextRw = e.target.value;
+                setFilterRw(nextRw);
+                if (nextRw !== 'ALL') {
+                  setFilterLingk(getLingkunganForRw(nextRw));
+                }
+              }}
+              className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-mono"
+            >
+              <option value="ALL">Semua</option>
+              {(filterLingk === 'ALL' ? RW_OPTIONS : getRwOptionsForLingkungan(filterLingk)).map((r) => (
+                <option key={r} value={r}>RW {r}</option>
               ))}
             </select>
           </div>

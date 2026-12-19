@@ -3,17 +3,21 @@ import { FileUp, Plus, Trash2, X } from 'lucide-react';
 import {
   ATTACHMENT_LABELS,
   F13_SUBTYPES,
+  findRtOfficial,
+  findRwOfficial,
+  getLingkunganForRw,
+  getRtOptionsForRw,
+  getRwOptionsForLingkungan,
   LETTER_DEFINITIONS,
   LETTER_MAP,
   LINGKUNGAN_OPTIONS,
   numberToIndonesianWords,
-  RT_OPTIONS,
-  RW_OPTIONS,
   SIGNATORY_LIST,
   WARGA_DECLARATION_TEXT,
 } from '../constants/lantera';
 import { api } from '../lib/api';
 import { syncApplicationToFirestore } from '../lib/firebase';
+import { parseTtlValue, TtlFieldInput } from './TtlFieldInput';
 import type {
   AttachmentCategory,
   F13SubType,
@@ -65,11 +69,24 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
   );
   const [applicantNik, setApplicantNik] = useState(editingApp?.applicantNik || '');
   const [applicantPhone, setApplicantPhone] = useState(editingApp?.applicantPhone || user.phone || '');
-  const [rt, setRt] = useState(editingApp?.rt || user.rt || '001');
-  const [rw, setRw] = useState(editingApp?.rw || user.rw || '001');
-  const [lingkungan, setLingkungan] = useState(
-    editingApp?.lingkungan || user.lingkungan || LINGKUNGAN_OPTIONS[0]
-  );
+  const initialLingkungan =
+    editingApp?.lingkungan && LINGKUNGAN_OPTIONS.includes(editingApp.lingkungan)
+      ? editingApp.lingkungan
+      : getLingkunganForRw((editingApp?.rw || user.rw || '001').padStart(3, '0'));
+  const initialAllowedRws = getRwOptionsForLingkungan(initialLingkungan);
+  const rawInitialRw = (editingApp?.rw || user.rw || initialAllowedRws[0] || '001').padStart(3, '0');
+  const initialRw = initialAllowedRws.includes(rawInitialRw)
+    ? rawInitialRw
+    : initialAllowedRws[0] || '001';
+  const initialAllowedRts = getRtOptionsForRw(initialRw);
+  const rawInitialRt = (editingApp?.rt || user.rt || '001').padStart(3, '0');
+  const initialRt = initialAllowedRts.includes(rawInitialRt)
+    ? rawInitialRt
+    : initialAllowedRts[0] || '001';
+
+  const [rw, setRw] = useState(initialRw);
+  const [rt, setRt] = useState(initialRt);
+  const [lingkungan, setLingkungan] = useState(initialLingkungan);
   const [assignedSignatoryId, setAssignedSignatoryId] = useState<SignatoryId>(
     editingApp?.assignedSignatoryId || LETTER_MAP[editingApp?.letterCode || 'F.07'].defaultSignatoryId
   );
@@ -93,6 +110,11 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
       : [{ nama: '', ttl: '', shdk: 'Kepala Keluarga', ket: '' }]
   );
 
+  const [sameAsApplicant, setSameAsApplicant] = useState(() => {
+    if (!editingApp?.applicantName) return false;
+    const key = editingApp.letterCode === 'F.09' ? 'pelaporNama' : 'nama';
+    return (editingApp.formData[key] || '').trim() === editingApp.applicantName.trim();
+  });
   const [pendingFiles, setPendingFiles] = useState<Partial<Record<AttachmentCategory, File>>>({});
   const [declarationAccepted, setDeclarationAccepted] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,8 +122,13 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
 
   const currentDef = LETTER_MAP[letterCode];
 
+  const alamatDetailField = useMemo(() => {
+    return currentDef.fields.find((f) => f.key === 'alamatDetail') || null;
+  }, [currentDef]);
+
   const visibleFields = useMemo(() => {
     return currentDef.fields.filter((f) => {
+      if (f.key === 'alamatDetail') return false;
       if (currentDef.hasF13SubTypes && f.f13SubTypes) {
         return f.f13SubTypes.includes(f13SubType);
       }
@@ -109,8 +136,31 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     });
   }, [currentDef, f13SubType]);
 
+  const handleLingkunganChange = (nextLingk: string) => {
+    setLingkungan(nextLingk);
+    const allowedRws = getRwOptionsForLingkungan(nextLingk);
+    const nextRw = allowedRws.includes(rw) ? rw : allowedRws[0] || '001';
+    if (nextRw !== rw) {
+      setRw(nextRw);
+    }
+    const allowedRts = getRtOptionsForRw(nextRw);
+    if (!allowedRts.includes(rt)) {
+      setRt(allowedRts[0] || '001');
+    }
+  };
+
+  const handleRwChange = (nextRw: string) => {
+    setRw(nextRw);
+    setLingkungan(getLingkunganForRw(nextRw));
+    const allowedRts = getRtOptionsForRw(nextRw);
+    if (!allowedRts.includes(rt)) {
+      setRt(allowedRts[0] || '001');
+    }
+  };
+
   const handleSelectLetter = (nextCode: LetterCode) => {
     setLetterCode(nextCode);
+    setSameAsApplicant(false);
     const def = LETTER_MAP[nextCode];
     setAssignedSignatoryId(def.defaultSignatoryId);
     const initial: Record<string, string> = {};
@@ -120,20 +170,29 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     setFormData(initial);
   };
 
+  const handleApplicantNameChange = (value: string) => {
+    setApplicantName(value);
+    if (sameAsApplicant) {
+      const targetKey = letterCode === 'F.09' ? 'pelaporNama' : 'nama';
+      setFormData((prev) => ({ ...prev, [targetKey]: value }));
+    }
+  };
+
+  const handleToggleSameAsApplicant = (targetKey: string, checked: boolean) => {
+    setSameAsApplicant(checked);
+    if (checked) {
+      setFormData((prev) => ({ ...prev, [targetKey]: applicantName }));
+    }
+  };
+
   const handleFieldChange = (key: string, value: string) => {
+    if ((key === 'nama' || key === 'pelaporNama') && sameAsApplicant && value !== applicantName) {
+      setSameAsApplicant(false);
+    }
     setFormData((prev) => {
       const next = { ...prev, [key]: value };
-      if (key === 'nama' && !isResubmit) {
-        setApplicantName(value);
-      }
       if (key === 'nik' && !isResubmit) {
         setApplicantNik(value);
-      }
-      if (key === 'jenazahNama' && letterCode === 'F.09' && !applicantName) {
-        setApplicantName(value);
-      }
-      if (key === 'pelaporNama' && letterCode === 'F.09') {
-        setApplicantName(value);
       }
       if (key === 'penghasilanNominal' && letterCode === 'F.23') {
         const numeric = Number(value.replace(/[^\d]/g, ''));
@@ -175,6 +234,16 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     if (!effectiveName || !applicantPhone.trim()) {
       setError('Nama pemohon dan nomor WhatsApp aktif wajib diisi.');
       return;
+    }
+
+    for (const field of visibleFields) {
+      if ((field.key === 'ttl' || field.key.endsWith('Ttl')) && field.required) {
+        const parsed = parseTtlValue(formData[field.key] || '');
+        if (!parsed.place || !parsed.isoDate) {
+          setError(`Mohon lengkapi Tempat Lahir dan Tanggal Lahir pada kolom ${field.label}.`);
+          return;
+        }
+      }
     }
 
     setSubmitting(true);
@@ -358,7 +427,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                   type="text"
                   required
                   value={applicantName}
-                  onChange={(e) => setApplicantName(e.target.value)}
+                  onChange={(e) => handleApplicantNameChange(e.target.value)}
                   placeholder="Nama sesuai E-KTP"
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
@@ -382,12 +451,26 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                 </label>
                 <select
                   value={lingkungan}
-                  onChange={(e) => setLingkungan(e.target.value)}
+                  onChange={(e) => handleLingkunganChange(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
                 >
                   {LINGKUNGAN_OPTIONS.map((l) => (
                     <option key={l} value={l}>
                       Lingkungan {l}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">RW *</label>
+                <select
+                  value={rw}
+                  onChange={(e) => handleRwChange(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  {getRwOptionsForLingkungan(lingkungan).map((r) => (
+                    <option key={r} value={r}>
+                      RW {r}
                     </option>
                   ))}
                 </select>
@@ -399,26 +482,42 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                   onChange={(e) => setRt(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
                 >
-                  {RT_OPTIONS.map((r) => (
+                  {getRtOptionsForRw(rw).map((r) => (
                     <option key={r} value={r}>
                       RT {r}
                     </option>
                   ))}
                 </select>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">RW *</label>
-                <select
-                  value={rw}
-                  onChange={(e) => setRw(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
-                >
-                  {RW_OPTIONS.map((r) => (
-                    <option key={r} value={r}>
-                      RW {r}
-                    </option>
-                  ))}
-                </select>
+              {alamatDetailField && (
+                <div className="sm:col-span-2 lg:col-span-4">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {alamatDetailField.label}{' '}
+                    <span className="font-normal text-slate-400">(Opsional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.alamatDetail || ''}
+                    placeholder={alamatDetailField.placeholder || 'Contoh: Jl. Gotong Royong No. 12'}
+                    onChange={(e) => handleFieldChange('alamatDetail', e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              )}
+              <div className="sm:col-span-2 lg:col-span-4 text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
+                <span>
+                  Ketua RT {rt}/{rw}:{' '}
+                  <strong className="text-slate-900">
+                    {findRtOfficial(rw, rt)?.nama || '-'}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Ketua RW {rw}:{' '}
+                  <strong className="text-slate-900">
+                    {findRwOfficial(rw)?.nama || '-'}
+                  </strong>
+                </span>
               </div>
             </div>
           </div>
@@ -429,56 +528,83 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
               Rincian Isi Surat ({currentDef.code})
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {visibleFields.map((field) => (
-                <div
-                  key={`${field.key}-${field.label}`}
-                  className={
-                    field.key === 'keperluan' || field.key === 'alamatDetail' || field.key === 'alamatUsaha'
-                      ? 'sm:col-span-2'
-                      : ''
-                  }
-                >
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {field.label} {field.required ? '*' : ''}
-                    {field.section && field.section !== 'UTAMA' ? (
-                      <span className="text-slate-400 font-normal"> · {field.section}</span>
-                    ) : null}
-                  </label>
-                  {field.type === 'select' ? (
-                    <select
-                      required={field.required}
-                      value={formData[field.key] || ''}
-                      onChange={(e) => handleFieldChange(field.key, e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    >
-                      <option value="">Pilih {field.label}</option>
-                      {(field.options || []).map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                  ) : field.type === 'textarea' ? (
-                    <textarea
-                      required={field.required}
-                      rows={2}
-                      value={formData[field.key] || ''}
-                      placeholder={field.placeholder}
-                      onChange={(e) => handleFieldChange(field.key, e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    />
-                  ) : (
-                    <input
-                      type={field.type === 'number' ? 'number' : 'text'}
-                      required={field.required}
-                      value={formData[field.key] || ''}
-                      placeholder={field.placeholder}
-                      onChange={(e) => handleFieldChange(field.key, e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    />
-                  )}
-                </div>
-              ))}
+              {visibleFields.map((field) => {
+                const isTtlField = field.key === 'ttl' || field.key.endsWith('Ttl');
+                if (isTtlField) {
+                  return (
+                    <div key={`${field.key}-${field.label}`} className="sm:col-span-2">
+                      <TtlFieldInput
+                        label={field.label}
+                        section={field.section}
+                        value={formData[field.key] || ''}
+                        required={field.required}
+                        onChange={(combined) => handleFieldChange(field.key, combined)}
+                      />
+                    </div>
+                  );
+                }
+                return (
+                  <div
+                    key={`${field.key}-${field.label}`}
+                    className={
+                      field.key === 'keperluan' || field.key === 'alamatUsaha'
+                        ? 'sm:col-span-2'
+                        : ''
+                    }
+                  >
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {field.label} {field.required ? '*' : ''}
+                      {field.section && field.section !== 'UTAMA' ? (
+                        <span className="text-slate-400 font-normal"> · {field.section}</span>
+                      ) : null}
+                    </label>
+                    {field.type === 'select' ? (
+                      <select
+                        required={field.required}
+                        value={formData[field.key] || ''}
+                        onChange={(e) => handleFieldChange(field.key, e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      >
+                        <option value="">Pilih {field.label}</option>
+                        {(field.options || []).map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    ) : field.type === 'textarea' ? (
+                      <textarea
+                        required={field.required}
+                        rows={2}
+                        value={formData[field.key] || ''}
+                        placeholder={field.placeholder}
+                        onChange={(e) => handleFieldChange(field.key, e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                    ) : (
+                      <input
+                        type={field.type === 'number' ? 'number' : 'text'}
+                        required={field.required}
+                        value={formData[field.key] || ''}
+                        placeholder={field.placeholder}
+                        onChange={(e) => handleFieldChange(field.key, e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                    )}
+                    {(field.key === 'nama' || (letterCode === 'F.09' && field.key === 'pelaporNama')) && (
+                      <label className="mt-1.5 inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={sameAsApplicant}
+                          onChange={(e) => handleToggleSameAsApplicant(field.key, e.target.checked)}
+                          className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                        />
+                        <span>Sama dengan nama pemohon / penanggung jawab</span>
+                      </label>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -508,118 +634,72 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                   Tambah Anggota
                 </button>
               </div>
-              <div className="space-y-2">
+              <div className="space-y-3">
                 {familyMembers.map((row, idx) => (
                   <div
                     key={idx}
-                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
+                    className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2"
                   >
-                    <input
-                      type="text"
-                      placeholder="Nama Lengkap"
-                      value={row.nama}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setFamilyMembers((prev) =>
-                          prev.map((m, i) => (i === idx ? { ...m, nama: val } : m))
-                        );
-                      }}
-                      className="sm:col-span-4 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Tempat / Tgl. Lahir"
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                      <input
+                        type="text"
+                        placeholder="Nama Lengkap"
+                        value={row.nama}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setFamilyMembers((prev) =>
+                            prev.map((m, i) => (i === idx ? { ...m, nama: val } : m))
+                          );
+                        }}
+                        className="sm:col-span-5 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                      />
+                      <input
+                        type="text"
+                        placeholder="SHDK (cth: Istri / Anak)"
+                        value={row.shdk}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setFamilyMembers((prev) =>
+                            prev.map((m, i) => (i === idx ? { ...m, shdk: val } : m))
+                          );
+                        }}
+                        className="sm:col-span-3 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Keterangan"
+                        value={row.ket}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setFamilyMembers((prev) =>
+                            prev.map((m, i) => (i === idx ? { ...m, ket: val } : m))
+                          );
+                        }}
+                        className="sm:col-span-3 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                      />
+                      <button
+                        type="button"
+                        disabled={familyMembers.length === 1}
+                        onClick={() =>
+                          setFamilyMembers((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="sm:col-span-1 p-1.5 text-slate-400 hover:text-red-600 disabled:opacity-30 flex justify-center"
+                        title="Hapus anggota"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <TtlFieldInput
+                      compact
                       value={row.ttl}
-                      onChange={(e) => {
-                        const val = e.target.value;
+                      onChange={(combined) => {
                         setFamilyMembers((prev) =>
-                          prev.map((m, i) => (i === idx ? { ...m, ttl: val } : m))
+                          prev.map((m, i) => (i === idx ? { ...m, ttl: combined } : m))
                         );
                       }}
-                      className="sm:col-span-3 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
                     />
-                    <input
-                      type="text"
-                      placeholder="SHDK"
-                      value={row.shdk}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setFamilyMembers((prev) =>
-                          prev.map((m, i) => (i === idx ? { ...m, shdk: val } : m))
-                        );
-                      }}
-                      className="sm:col-span-2 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Ket."
-                      value={row.ket}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setFamilyMembers((prev) =>
-                          prev.map((m, i) => (i === idx ? { ...m, ket: val } : m))
-                        );
-                      }}
-                      className="sm:col-span-2 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
-                    />
-                    <button
-                      type="button"
-                      disabled={familyMembers.length === 1}
-                      onClick={() =>
-                        setFamilyMembers((prev) => prev.filter((_, i) => i !== idx))
-                      }
-                      className="sm:col-span-1 p-1.5 text-slate-400 hover:text-red-600 disabled:opacity-30 flex justify-center"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
                   </div>
                 ))}
-              </div>
-            </div>
-          )}
-
-          {/* Signatory selection for Front Office / Admin */}
-          {isStaffEntry && (
-            <div className="pt-4 border-t border-slate-200">
-              <h3 className="text-sm font-bold text-slate-900 mb-3">
-                Pejabat Penandatangan & Supervisor Tujuan
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Pilih Pejabat Penandatangan *
-                  </label>
-                  <select
-                    value={assignedSignatoryId}
-                    onChange={(e) => setAssignedSignatoryId(e.target.value as SignatoryId)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  >
-                    {SIGNATORY_LIST.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.label} — {s.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                {supervisors.length > 0 && (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Akun Supervisor (Opsional)
-                    </label>
-                    <select
-                      value={assignedSupervisorUsername}
-                      onChange={(e) => setAssignedSupervisorUsername(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    >
-                      <option value="">Otomatis sesuai pejabat</option>
-                      {supervisors.map((sup) => (
-                        <option key={sup.username} value={sup.username}>
-                          {sup.displayName} ({sup.username})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
               </div>
             </div>
           )}
@@ -666,6 +746,52 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
               })}
             </div>
           </div>
+
+          {/* Signatory selection for Front Office / Admin */}
+          {isStaffEntry && (
+            <div className="pt-4 border-t border-slate-200">
+              <h3 className="text-sm font-bold text-slate-900 mb-3">
+                Pejabat Penandatangan
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Pilih Pejabat Penandatangan *
+                  </label>
+                  <select
+                    value={assignedSignatoryId}
+                    onChange={(e) => setAssignedSignatoryId(e.target.value as SignatoryId)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    {SIGNATORY_LIST.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label} — {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {supervisors.length > 0 && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Akun Supervisor (Opsional)
+                    </label>
+                    <select
+                      value={assignedSupervisorUsername}
+                      onChange={(e) => setAssignedSupervisorUsername(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      <option value="">Otomatis sesuai pejabat</option>
+                      {supervisors.map((sup) => (
+                        <option key={sup.username} value={sup.username}>
+                          {sup.displayName} ({sup.username})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Mandatory Legal Declaration Checkbox */}
           <div className="pt-4 border-t border-slate-200">

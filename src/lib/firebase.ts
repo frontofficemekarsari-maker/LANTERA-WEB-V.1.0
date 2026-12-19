@@ -27,9 +27,12 @@ const firestoreDatabaseId =
 export const db = getFirestore(app, firestoreDatabaseId);
 export const auth = getAuth(app);
 
-const provider = new GoogleAuthProvider();
-provider.addScope(DRIVE_SCOPE);
-provider.setCustomParameters({ prompt: 'select_account' });
+const basicGoogleProvider = new GoogleAuthProvider();
+basicGoogleProvider.setCustomParameters({ prompt: 'select_account' });
+
+const driveGoogleProvider = new GoogleAuthProvider();
+driveGoogleProvider.addScope(DRIVE_SCOPE);
+driveGoogleProvider.setCustomParameters({ prompt: 'select_account' });
 
 let isSigningIn = false;
 // Keep OAuth access token strictly in JS memory (never localStorage/sessionStorage).
@@ -120,7 +123,26 @@ export async function signInWithGoogleForLantera(): Promise<{
 }> {
   try {
     isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(auth, basicGoogleProvider);
+    const idToken = await result.user.getIdToken();
+    return {
+      user: result.user,
+      idToken,
+      accessToken: cachedAccessToken,
+    };
+  } finally {
+    isSigningIn = false;
+  }
+}
+
+export async function connectGoogleDriveForStaff(): Promise<{
+  user: User;
+  idToken: string;
+  accessToken: string | null;
+}> {
+  try {
+    isSigningIn = true;
+    const result = await signInWithPopup(auth, driveGoogleProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     cachedAccessToken = credential?.accessToken || null;
     const idToken = await result.user.getIdToken();

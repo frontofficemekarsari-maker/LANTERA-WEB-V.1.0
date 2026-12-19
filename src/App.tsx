@@ -26,6 +26,7 @@ import {
 } from './constants/lantera';
 import { api, setSessionToken } from './lib/api';
 import {
+  connectGoogleDriveForStaff,
   firebaseSignOut,
   getGoogleDriveAccessToken,
   signInWithGoogleForLantera,
@@ -210,7 +211,7 @@ export default function App() {
 
   const handleConnectGoogleDriveOnly = async () => {
     try {
-      const { accessToken } = await signInWithGoogleForLantera();
+      const { accessToken } = await connectGoogleDriveForStaff();
       setDriveConnected(Boolean(accessToken));
     } catch (err) {
       setDataError(

@@ -4,6 +4,8 @@ import { PDFDocument } from 'pdf-lib';
 import {
   formatIndonesianDate,
   formatRupiah,
+  getF09AlmarhumAlamatLines,
+  getF09PelaporAlamatLines,
   getFullAddress,
   getLetterNumber,
   KELURAHAN_INFO,
@@ -121,10 +123,14 @@ function drawSignatureBlock(doc: jsPDF, app: LetterApplication, startY: number):
 }
 
 function buildF09LandscapePdf(app: LetterApplication, nomor: string): jsPDF {
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  // Ukuran kertas F4 / Folio lanskap (330 mm x 215 mm)
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: [215, 330] });
   const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 8;
   const colWidth = (pageWidth - margin * 2) / 3;
+  const boxTop = 17;
+  const boxHeight = pageHeight - 28; // 187 mm pada tinggi 215 mm
   const sig = SIGNATORIES[app.assignedSignatoryId] || SIGNATORIES.SEKLUR;
   const f = app.formData || {};
   const dateStr = formatIndonesianDate(app.createdAt);
@@ -138,7 +144,7 @@ function buildF09LandscapePdf(app: LetterApplication, nomor: string): jsPDF {
     doc.text('UNTUK YANG BERSANGKUTAN', centerX, 14, { align: 'center' });
 
     doc.setLineWidth(0.5);
-    doc.rect(x + 1, 17, colWidth - 2, 180);
+    doc.rect(x + 1, boxTop, colWidth - 2, boxHeight);
 
     doc.setFontSize(10.5);
     doc.text('KETERANGAN KEMATIAN', centerX, 24, { align: 'center' });
@@ -157,12 +163,27 @@ function buildF09LandscapePdf(app: LetterApplication, nomor: string): jsPDF {
       for (const [label, val] of rows) {
         doc.text(label, x + 4, ry);
         doc.text(':', x + 28, ry);
-        const lines = doc.splitTextToSize(val || '-', colWidth - 34);
+        const lines = (val || '-')
+          .split('\n')
+          .flatMap((seg) => doc.splitTextToSize(seg || '-', colWidth - 34));
         doc.text(lines, x + 30.5, ry);
         ry += Math.max(4.6, lines.length * 3.8 + 0.8);
       }
       return ry;
     };
+
+    const almarhumAddr = getF09AlmarhumAlamatLines(
+      f.jenazahAlamat,
+      app.lingkungan,
+      app.rt,
+      app.rw
+    );
+    const pelaporAddr = getF09PelaporAlamatLines(
+      f,
+      app.lingkungan,
+      app.rt,
+      app.rw
+    );
 
     let y = 43;
     y = drawMiniRows(
@@ -173,7 +194,7 @@ function buildF09LandscapePdf(app: LetterApplication, nomor: string): jsPDF {
         ['Jenis Kelamin', f.jenazahJk || '-'],
         ['Agama', f.jenazahAgama || '-'],
         ['Pekerjaan', f.jenazahPekerjaan || '-'],
-        ['Alamat', `${f.jenazahAlamat || '-'} ${KELURAHAN_INFO.shortWilayahSuffix}`],
+        ['Alamat', [almarhumAddr.line1, almarhumAddr.line2].filter(Boolean).join('\n')],
       ],
       y
     );
@@ -201,7 +222,7 @@ function buildF09LandscapePdf(app: LetterApplication, nomor: string): jsPDF {
         ['NIK', f.pelaporNik || '-'],
         ['TTL', f.pelaporTtl || '-'],
         ['Pekerjaan', f.pelaporPekerjaan || '-'],
-        ['Alamat', `${f.pelaporAlamat || '-'} ${KELURAHAN_INFO.shortWilayahSuffix}`],
+        ['Alamat', [pelaporAddr.line1, pelaporAddr.line2].filter(Boolean).join('\n')],
       ],
       y + 7
     );
@@ -213,14 +234,15 @@ function buildF09LandscapePdf(app: LetterApplication, nomor: string): jsPDF {
       maxWidth: colWidth - 8,
     });
 
-    const sy = Math.max(y + 18, 152);
-    doc.text(`Mekarsari, ${dateStr}`, x + 30, sy);
-    doc.text(sig.jabatanLine1, x + 28, sy + 4.5);
-    doc.text(sig.jabatanLine2, x + 34, sy + 9);
+    const sigX = x + 36;
+    const sy = Math.min(Math.max(y + 18, 155), boxTop + boxHeight - 38);
+    doc.text(`Mekarsari, ${dateStr}`, sigX - 2, sy);
+    doc.text(sig.jabatanLine1, sigX - 4, sy + 4.5);
+    doc.text(sig.jabatanLine2, sigX + 2, sy + 9);
     doc.setFont('helvetica', 'bold');
-    doc.text(sig.name, x + 34, sy + 26, { maxWidth: colWidth - 38 });
+    doc.text(sig.name, sigX + 2, sy + 26, { maxWidth: colWidth - 40 });
     doc.setFont('helvetica', 'normal');
-    doc.text(sig.nip, x + 34, sy + 32);
+    doc.text(sig.nip, sigX + 2, sy + 32);
   }
   return doc;
 }

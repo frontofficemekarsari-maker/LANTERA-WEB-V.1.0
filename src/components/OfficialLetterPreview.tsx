@@ -2,6 +2,8 @@ import React from 'react';
 import {
   formatIndonesianDate,
   formatRupiah,
+  getF09AlmarhumAlamatLines,
+  getF09PelaporAlamatLines,
   getFullAddress,
   getLetterNumber,
   KELURAHAN_INFO,
@@ -74,9 +76,21 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
   // Special F.09 3-column landscape format matching attached PDF
   if (application.letterCode === 'F.09') {
     const sig = SIGNATORIES[application.assignedSignatoryId] || SIGNATORIES.SEKLUR;
+    const almarhumAddr = getF09AlmarhumAlamatLines(
+      f.jenazahAlamat,
+      application.lingkungan,
+      application.rt,
+      application.rw
+    );
+    const pelaporAddr = getF09PelaporAlamatLines(
+      f,
+      application.lingkungan,
+      application.rt,
+      application.rw
+    );
     return (
-      <div className="official-letter-sheet p-4 bg-white border border-slate-300 shadow-sm overflow-x-auto">
-        <div className="grid grid-cols-3 gap-0 min-w-[960px] text-[8.5pt] leading-tight">
+      <div className="official-letter-sheet official-letter-sheet-f4 p-4 bg-white border border-slate-300 shadow-sm overflow-x-auto">
+        <div className="grid grid-cols-3 gap-0 min-w-[310mm] text-[8.5pt] leading-tight">
           {[0, 1, 2].map((col) => (
             <div key={col} className="px-1">
               <div className="text-center font-bold text-[9pt] mb-1">
@@ -101,8 +115,8 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
                         <td className="align-top">Alamat</td>
                         <td className="align-top">:</td>
                         <td>
-                          {f.jenazahAlamat || '-'}
-                          <div>{KELURAHAN_INFO.shortWilayahSuffix}</div>
+                          <div>{almarhumAddr.line1}</div>
+                          <div>{almarhumAddr.line2}</div>
                         </td>
                       </tr>
                     </tbody>
@@ -128,8 +142,8 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
                         <td className="align-top">Alamat</td>
                         <td className="align-top">:</td>
                         <td>
-                          {f.pelaporAlamat || '-'}
-                          <div>{KELURAHAN_INFO.shortWilayahSuffix}</div>
+                          <div>{pelaporAddr.line1}</div>
+                          {pelaporAddr.line2 && <div>{pelaporAddr.line2}</div>}
                         </td>
                       </tr>
                     </tbody>

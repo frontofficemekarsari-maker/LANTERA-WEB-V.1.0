@@ -112,7 +112,6 @@ export function combineTtlValue(place: string, isoDate: string): string {
 
 interface TtlFieldInputProps {
   label?: string;
-  section?: string;
   value: string;
   required?: boolean;
   compact?: boolean;
@@ -121,7 +120,6 @@ interface TtlFieldInputProps {
 
 export const TtlFieldInput: React.FC<TtlFieldInputProps> = ({
   label,
-  section,
   value,
   required = false,
   compact = false,
@@ -237,7 +235,6 @@ export const TtlFieldInput: React.FC<TtlFieldInputProps> = ({
     : '';
   const placeLabel = suffix ? `Tempat Lahir ${suffix}` : 'Tempat Lahir';
   const dateLabel = suffix ? `Tanggal Lahir ${suffix}` : 'Tanggal Lahir';
-  const showSection = section && section !== 'UTAMA';
 
   const inputSizeClass = compact
     ? 'px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md'
@@ -250,9 +247,6 @@ export const TtlFieldInput: React.FC<TtlFieldInputProps> = ({
         {!compact && (
           <label className="block text-xs font-semibold text-slate-700 mb-1">
             {placeLabel} {required ? '*' : ''}
-            {showSection ? (
-              <span className="text-slate-400 font-normal"> · {section}</span>
-            ) : null}
           </label>
         )}
         <input
@@ -270,9 +264,6 @@ export const TtlFieldInput: React.FC<TtlFieldInputProps> = ({
         {!compact && (
           <label className="block text-xs font-semibold text-slate-700 mb-1">
             {dateLabel} {required ? '*' : ''}
-            {showSection ? (
-              <span className="text-slate-400 font-normal"> · {section}</span>
-            ) : null}
           </label>
         )}
         <div className="relative flex items-center">

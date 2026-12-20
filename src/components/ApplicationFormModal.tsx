@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { FileUp, Plus, Trash2, X } from 'lucide-react';
 import {
   ATTACHMENT_LABELS,
+  composePelaporAlamat,
   F13_SUBTYPES,
   findRtOfficial,
   findRwOfficial,
@@ -115,6 +116,9 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     const key = editingApp.letterCode === 'F.09' ? 'pelaporNama' : 'nama';
     return (editingApp.formData[key] || '').trim() === editingApp.applicantName.trim();
   });
+  const [pelaporSameAddr, setPelaporSameAddr] = useState(
+    () => editingApp?.formData?.pelaporAlamatSama === 'true'
+  );
   const [pendingFiles, setPendingFiles] = useState<Partial<Record<AttachmentCategory, File>>>({});
   const [declarationAccepted, setDeclarationAccepted] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -136,6 +140,39 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     });
   }, [currentDef, f13SubType]);
 
+  const buildSyncedPelaporFields = (
+    targetLingk: string,
+    targetRt: string,
+    targetRw: string,
+    targetJenazahAlamat: string
+  ) => {
+    const cleanJenazah = (targetJenazahAlamat || '').trim();
+    const dusunVal = cleanJenazah
+      ? cleanJenazah.toLowerCase().includes(targetLingk.toLowerCase())
+        ? cleanJenazah
+        : `${cleanJenazah} Lingkungan ${targetLingk}`
+      : `Lingkungan ${targetLingk}`;
+    const composed = composePelaporAlamat({
+      dusun: dusunVal,
+      rt: targetRt,
+      rw: targetRw,
+      desa: 'Kelurahan Mekarsari',
+      kecamatan: 'Banjar',
+      kabKota: 'Kota Banjar',
+      sameAsAlmarhum: true,
+    });
+    return {
+      pelaporDusun: dusunVal,
+      pelaporRt: targetRt,
+      pelaporRw: targetRw,
+      pelaporDesa: 'Kelurahan Mekarsari',
+      pelaporKecamatan: 'Banjar',
+      pelaporKabKota: 'Kota Banjar',
+      pelaporAlamat: composed,
+      pelaporAlamatSama: 'true',
+    };
+  };
+
   const handleLingkunganChange = (nextLingk: string) => {
     setLingkungan(nextLingk);
     const allowedRws = getRwOptionsForLingkungan(nextLingk);
@@ -144,23 +181,93 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
       setRw(nextRw);
     }
     const allowedRts = getRtOptionsForRw(nextRw);
-    if (!allowedRts.includes(rt)) {
-      setRt(allowedRts[0] || '001');
+    const nextRt = allowedRts.includes(rt) ? rt : allowedRts[0] || '001';
+    if (nextRt !== rt) {
+      setRt(nextRt);
+    }
+    if (letterCode === 'F.09' && pelaporSameAddr) {
+      setFormData((prev) => ({
+        ...prev,
+        ...buildSyncedPelaporFields(nextLingk, nextRt, nextRw, prev.jenazahAlamat || ''),
+      }));
     }
   };
 
   const handleRwChange = (nextRw: string) => {
+    const nextLingk = getLingkunganForRw(nextRw);
     setRw(nextRw);
-    setLingkungan(getLingkunganForRw(nextRw));
+    setLingkungan(nextLingk);
     const allowedRts = getRtOptionsForRw(nextRw);
-    if (!allowedRts.includes(rt)) {
-      setRt(allowedRts[0] || '001');
+    const nextRt = allowedRts.includes(rt) ? rt : allowedRts[0] || '001';
+    if (nextRt !== rt) {
+      setRt(nextRt);
     }
+    if (letterCode === 'F.09' && pelaporSameAddr) {
+      setFormData((prev) => ({
+        ...prev,
+        ...buildSyncedPelaporFields(nextLingk, nextRt, nextRw, prev.jenazahAlamat || ''),
+      }));
+    }
+  };
+
+  const handleRtChange = (nextRt: string) => {
+    setRt(nextRt);
+    if (letterCode === 'F.09' && pelaporSameAddr) {
+      setFormData((prev) => ({
+        ...prev,
+        ...buildSyncedPelaporFields(lingkungan, nextRt, rw, prev.jenazahAlamat || ''),
+      }));
+    }
+  };
+
+  const handleTogglePelaporSameAddr = (checked: boolean) => {
+    setPelaporSameAddr(checked);
+    if (checked) {
+      setFormData((prev) => ({
+        ...prev,
+        ...buildSyncedPelaporFields(lingkungan, rt, rw, prev.jenazahAlamat || ''),
+      }));
+    } else {
+      setFormData((prev) => ({
+        ...prev,
+        pelaporAlamatSama: 'false',
+      }));
+    }
+  };
+
+  const handlePelaporAddrPartChange = (
+    partKey:
+      | 'pelaporDusun'
+      | 'pelaporRt'
+      | 'pelaporRw'
+      | 'pelaporDesa'
+      | 'pelaporKecamatan'
+      | 'pelaporKabKota',
+    value: string
+  ) => {
+    if (pelaporSameAddr) setPelaporSameAddr(false);
+    setFormData((prev) => {
+      const next = {
+        ...prev,
+        [partKey]: value,
+        pelaporAlamatSama: 'false',
+      };
+      next.pelaporAlamat = composePelaporAlamat({
+        dusun: next.pelaporDusun,
+        rt: next.pelaporRt,
+        rw: next.pelaporRw,
+        desa: next.pelaporDesa,
+        kecamatan: next.pelaporKecamatan,
+        kabKota: next.pelaporKabKota,
+      });
+      return next;
+    });
   };
 
   const handleSelectLetter = (nextCode: LetterCode) => {
     setLetterCode(nextCode);
     setSameAsApplicant(false);
+    setPelaporSameAddr(false);
     const def = LETTER_MAP[nextCode];
     setAssignedSignatoryId(def.defaultSignatoryId);
     const initial: Record<string, string> = {};
@@ -193,6 +300,9 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
       const next = { ...prev, [key]: value };
       if (key === 'nik' && !isResubmit) {
         setApplicantNik(value);
+      }
+      if (key === 'jenazahAlamat' && letterCode === 'F.09' && pelaporSameAddr) {
+        Object.assign(next, buildSyncedPelaporFields(lingkungan, rt, rw, value));
       }
       if (key === 'penghasilanNominal' && letterCode === 'F.23') {
         const numeric = Number(value.replace(/[^\d]/g, ''));
@@ -243,6 +353,22 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
           setError(`Mohon lengkapi Tempat Lahir dan Tanggal Lahir pada kolom ${field.label}.`);
           return;
         }
+      }
+    }
+
+    if (letterCode === 'F.09') {
+      const missingPart =
+        !formData.pelaporDusun?.trim() ||
+        !formData.pelaporRt?.trim() ||
+        !formData.pelaporRw?.trim() ||
+        !formData.pelaporDesa?.trim() ||
+        !formData.pelaporKecamatan?.trim() ||
+        !formData.pelaporKabKota?.trim();
+      if (missingPart) {
+        setError(
+          'Mohon lengkapi seluruh 6 kolom Alamat Pelapor atau centang "Sama dengan alamat Almarhum/Almarhumah".'
+        );
+        return;
       }
     }
 
@@ -416,7 +542,9 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
           {/* Wilayah & Kontak */}
           <div className="pt-4 border-t border-slate-200">
             <h3 className="text-sm font-bold text-slate-900 mb-3">
-              Kontak Pemohon & Wilayah Domisili
+              {letterCode === 'F.09'
+                ? 'Kontak Pemohon / Pelapor'
+                : 'Kontak Pemohon & Wilayah Domisili'}
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="sm:col-span-2">
@@ -445,80 +573,84 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Lingkungan *
-                </label>
-                <select
-                  value={lingkungan}
-                  onChange={(e) => handleLingkunganChange(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-                >
-                  {LINGKUNGAN_OPTIONS.map((l) => (
-                    <option key={l} value={l}>
-                      Lingkungan {l}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">RW *</label>
-                <select
-                  value={rw}
-                  onChange={(e) => handleRwChange(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
-                >
-                  {getRwOptionsForLingkungan(lingkungan).map((r) => (
-                    <option key={r} value={r}>
-                      RW {r}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">RT *</label>
-                <select
-                  value={rt}
-                  onChange={(e) => setRt(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
-                >
-                  {getRtOptionsForRw(rw).map((r) => (
-                    <option key={r} value={r}>
-                      RT {r}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {alamatDetailField && (
-                <div className="sm:col-span-2 lg:col-span-4">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {alamatDetailField.label}{' '}
-                    <span className="font-normal text-slate-400">(Opsional)</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.alamatDetail || ''}
-                    placeholder={alamatDetailField.placeholder || 'Contoh: Jl. Gotong Royong No. 12'}
-                    onChange={(e) => handleFieldChange('alamatDetail', e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                </div>
+              {letterCode !== 'F.09' && (
+                <>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Lingkungan *
+                    </label>
+                    <select
+                      value={lingkungan}
+                      onChange={(e) => handleLingkunganChange(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      {LINGKUNGAN_OPTIONS.map((l) => (
+                        <option key={l} value={l}>
+                          Lingkungan {l}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">RW *</label>
+                    <select
+                      value={rw}
+                      onChange={(e) => handleRwChange(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      {getRwOptionsForLingkungan(lingkungan).map((r) => (
+                        <option key={r} value={r}>
+                          RW {r}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">RT *</label>
+                    <select
+                      value={rt}
+                      onChange={(e) => handleRtChange(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      {getRtOptionsForRw(rw).map((r) => (
+                        <option key={r} value={r}>
+                          RT {r}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {alamatDetailField && (
+                    <div className="sm:col-span-2 lg:col-span-4">
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {alamatDetailField.label}{' '}
+                        <span className="font-normal text-slate-400">(Opsional)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.alamatDetail || ''}
+                        placeholder={alamatDetailField.placeholder || 'Contoh: Jl. Gotong Royong No. 12'}
+                        onChange={(e) => handleFieldChange('alamatDetail', e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                    </div>
+                  )}
+                  <div className="sm:col-span-2 lg:col-span-4 text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
+                    <span>
+                      Ketua RT {rt}/{rw}:{' '}
+                      <strong className="text-slate-900">
+                        {findRtOfficial(rw, rt)?.nama || '-'}
+                      </strong>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      Ketua RW {rw}:{' '}
+                      <strong className="text-slate-900">
+                        {findRwOfficial(rw)?.nama || '-'}
+                      </strong>
+                    </span>
+                  </div>
+                </>
               )}
-              <div className="sm:col-span-2 lg:col-span-4 text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
-                <span>
-                  Ketua RT {rt}/{rw}:{' '}
-                  <strong className="text-slate-900">
-                    {findRtOfficial(rw, rt)?.nama || '-'}
-                  </strong>
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  Ketua RW {rw}:{' '}
-                  <strong className="text-slate-900">
-                    {findRwOfficial(rw)?.nama || '-'}
-                  </strong>
-                </span>
-              </div>
             </div>
           </div>
 
@@ -535,7 +667,6 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                     <div key={`${field.key}-${field.label}`} className="sm:col-span-2">
                       <TtlFieldInput
                         label={field.label}
-                        section={field.section}
                         value={formData[field.key] || ''}
                         required={field.required}
                         onChange={(combined) => handleFieldChange(field.key, combined)}
@@ -543,20 +674,227 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                     </div>
                   );
                 }
+                if (letterCode === 'F.09' && field.key === 'jenazahAlamat') {
+                  return (
+                    <div
+                      key={`${field.key}-${field.label}`}
+                      className="sm:col-span-2 p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3"
+                    >
+                      <span className="block text-xs font-semibold text-slate-800">
+                        Alamat Lengkap Almarhum/Almarhumah *
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Lingkungan *
+                          </label>
+                          <select
+                            value={lingkungan}
+                            onChange={(e) => handleLingkunganChange(e.target.value)}
+                            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          >
+                            {LINGKUNGAN_OPTIONS.map((l) => (
+                              <option key={l} value={l}>
+                                Lingkungan {l}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            RW *
+                          </label>
+                          <select
+                            value={rw}
+                            onChange={(e) => handleRwChange(e.target.value)}
+                            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          >
+                            {getRwOptionsForLingkungan(lingkungan).map((r) => (
+                              <option key={r} value={r}>
+                                RW {r}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            RT *
+                          </label>
+                          <select
+                            value={rt}
+                            onChange={(e) => handleRtChange(e.target.value)}
+                            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          >
+                            {getRtOptionsForRw(rw).map((r) => (
+                              <option key={r} value={r}>
+                                RT {r}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="sm:col-span-4">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Alamat Jalan / Dusun{' '}
+                            <span className="font-normal text-slate-400">(Opsional)</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={formData.jenazahAlamat || ''}
+                            placeholder="Contoh: Jl. Gotong Royong No. 12"
+                            onChange={(e) => handleFieldChange('jenazahAlamat', e.target.value)}
+                            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </div>
+                        <div className="sm:col-span-4 text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
+                          <span>
+                            Ketua RT {rt}/{rw}:{' '}
+                            <strong className="text-slate-900">
+                              {findRtOfficial(rw, rt)?.nama || '-'}
+                            </strong>
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            Ketua RW {rw}:{' '}
+                            <strong className="text-slate-900">
+                              {findRwOfficial(rw)?.nama || '-'}
+                            </strong>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+                if (letterCode === 'F.09' && field.key === 'pelaporAlamat') {
+                  return (
+                    <div
+                      key={`${field.key}-${field.label}`}
+                      className="sm:col-span-2 p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-800">
+                          Alamat Pelapor *
+                        </span>
+                        <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={pelaporSameAddr}
+                            onChange={(e) => handleTogglePelaporSameAddr(e.target.checked)}
+                            className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                          />
+                          <span>Sama dengan alamat Almarhum/Almarhumah</span>
+                        </label>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
+                        <div className="sm:col-span-4">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Dusun / Lingkungan *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={formData.pelaporDusun || ''}
+                            placeholder="Contoh: Sukarame / Jl. Gotong Royong"
+                            onChange={(e) =>
+                              handlePelaporAddrPartChange('pelaporDusun', e.target.value)
+                            }
+                            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </div>
+                        <div className="sm:col-span-1">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            RT *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={formData.pelaporRt || ''}
+                            placeholder="001"
+                            onChange={(e) =>
+                              handlePelaporAddrPartChange('pelaporRt', e.target.value)
+                            }
+                            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </div>
+                        <div className="sm:col-span-1">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            RW *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={formData.pelaporRw || ''}
+                            placeholder="001"
+                            onChange={(e) =>
+                              handlePelaporAddrPartChange('pelaporRw', e.target.value)
+                            }
+                            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Desa / Kelurahan *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={formData.pelaporDesa || ''}
+                            placeholder="Contoh: Mekarsari"
+                            onChange={(e) =>
+                              handlePelaporAddrPartChange('pelaporDesa', e.target.value)
+                            }
+                            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Kecamatan *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={formData.pelaporKecamatan || ''}
+                            placeholder="Contoh: Banjar"
+                            onChange={(e) =>
+                              handlePelaporAddrPartChange('pelaporKecamatan', e.target.value)
+                            }
+                            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Kabupaten / Kota *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={formData.pelaporKabKota || ''}
+                            placeholder="Contoh: Kota Banjar"
+                            onChange={(e) =>
+                              handlePelaporAddrPartChange('pelaporKabKota', e.target.value)
+                            }
+                            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
                 return (
                   <div
                     key={`${field.key}-${field.label}`}
                     className={
-                      field.key === 'keperluan' || field.key === 'alamatUsaha'
+                      field.key === 'keperluan' ||
+                      field.key === 'alamatUsaha' ||
+                      field.key === 'dimakamkanDi' ||
+                      field.key === 'jenazahPekerjaan' ||
+                      field.key === 'pelaporPekerjaan' ||
+                      field.key === 'hubunganPelapor'
                         ? 'sm:col-span-2'
                         : ''
                     }
                   >
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       {field.label} {field.required ? '*' : ''}
-                      {field.section && field.section !== 'UTAMA' ? (
-                        <span className="text-slate-400 font-normal"> · {field.section}</span>
-                      ) : null}
                     </label>
                     {field.type === 'select' ? (
                       <select

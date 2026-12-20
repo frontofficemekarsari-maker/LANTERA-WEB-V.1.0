@@ -231,18 +231,18 @@ export const LETTER_DEFINITIONS: LetterDefinition[] = [
     fullName: 'SURAT KETERANGAN KEMATIAN',
     documentTitle: 'KETERANGAN KEMATIAN',
     numberPrefix: 'B/474.3',
-    description: 'Format resmi 3 kolom rangkap (UNTUK YANG BERSANGKUTAN) lanskap.',
+    description: 'Format resmi 3 kolom rangkap (UNTUK YANG BERSANGKUTAN) lanskap ukuran kertas F4.',
     defaultKeperluan: 'Administrasi Kependudukan / Akta Kematian',
     defaultSignatoryId: 'SEKLUR',
     isLandscapeThreeCol: true,
     fields: [
-      { key: 'jenazahNama', label: 'Nama Lengkap Jenazah', type: 'text', required: true, section: 'JENAZAH' },
-      { key: 'jenazahNik', label: 'NIK Jenazah', type: 'text', required: true, section: 'JENAZAH', placeholder: '16 digit NIK' },
-      { key: 'jenazahTtl', label: 'Tempat / Tgl. Lahir Jenazah', type: 'text', required: true, section: 'JENAZAH', placeholder: 'Banjar, 10 Mei 1955' },
+      { key: 'jenazahNama', label: 'Nama Lengkap Almarhum/Almarhumah', type: 'text', required: true, section: 'JENAZAH' },
+      { key: 'jenazahNik', label: 'NIK Almarhum/Almarhumah', type: 'text', required: true, section: 'JENAZAH', placeholder: '16 digit NIK' },
+      { key: 'jenazahTtl', label: 'Tempat / Tgl. Lahir Almarhum/Almarhumah', type: 'text', required: true, section: 'JENAZAH', placeholder: 'Banjar, 10 Mei 1955' },
       { key: 'jenazahJk', label: 'Jenis Kelamin', type: 'select', required: true, section: 'JENAZAH', options: JENIS_KELAMIN_OPTIONS },
       { key: 'jenazahAgama', label: 'Agama', type: 'select', required: true, section: 'JENAZAH', options: AGAMA_OPTIONS, defaultValue: 'Islam' },
       { key: 'jenazahPekerjaan', label: 'Pekerjaan Terakhir', type: 'text', required: true, section: 'JENAZAH' },
-      { key: 'jenazahAlamat', label: 'Alamat Lengkap Jenazah', type: 'text', required: true, section: 'JENAZAH' },
+      { key: 'jenazahAlamat', label: 'Alamat Lengkap Almarhum/Almarhumah', type: 'text', required: false, section: 'JENAZAH' },
       { key: 'hariTanggalWafat', label: 'Hari / Tanggal Meninggal', type: 'text', required: true, section: 'KEMATIAN', placeholder: 'Senin, 12 Desember 2026' },
       { key: 'waktuWafat', label: 'Waktu Meninggal (WIB)', type: 'text', required: true, section: 'KEMATIAN', placeholder: '06.30' },
       { key: 'tempatWafat', label: 'Meninggal Di', type: 'text', required: true, section: 'KEMATIAN', placeholder: 'RSUD Kota Banjar / Rumah' },
@@ -253,7 +253,7 @@ export const LETTER_DEFINITIONS: LetterDefinition[] = [
       { key: 'pelaporTtl', label: 'Tempat / Tgl. Lahir Pelapor', type: 'text', required: true, section: 'PELAPOR' },
       { key: 'pelaporPekerjaan', label: 'Pekerjaan Pelapor', type: 'text', required: true, section: 'PELAPOR' },
       { key: 'pelaporAlamat', label: 'Alamat Pelapor', type: 'text', required: true, section: 'PELAPOR' },
-      { key: 'hubunganPelapor', label: 'Hubungan dengan Almarhum/ah', type: 'text', required: true, section: 'PELAPOR', placeholder: 'Anak Kandung / Istri / Suami' },
+      { key: 'hubunganPelapor', label: 'Hubungan dengan Almarhum/Almarhumah', type: 'text', required: true, section: 'PELAPOR', placeholder: 'Anak Kandung / Istri / Suami' },
     ],
   },
   {
@@ -522,6 +522,146 @@ export function getFullAddress(
   parts.push(`RT. ${rt.padStart(3, '0')} RW. ${rw.padStart(3, '0')}`);
   if (includeKelurahan) parts.push(KELURAHAN_INFO.wilayahSuffix);
   return parts.join(' ');
+}
+
+function normalizeWilayahTerms(text: string): string {
+  return text
+    .replace(/\bLingk\.\s*/gi, 'Lingkungan ')
+    .replace(/\bKel\.\s*/gi, 'Kelurahan ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+export function getF09AlmarhumAlamatLines(
+  jenazahAlamat: string | undefined,
+  lingkungan: string,
+  rt: string,
+  rw: string
+): { line1: string; line2: string } {
+  const raw = normalizeWilayahTerms(jenazahAlamat || '');
+  const line2 = KELURAHAN_INFO.wilayahSuffix; // Kelurahan Mekarsari Kecamatan Banjar Kota Banjar
+  if (/RT\.?\s*\d/i.test(raw)) {
+    return { line1: raw, line2 };
+  }
+  const parts: string[] = [];
+  if (raw) parts.push(raw);
+  if (lingkungan && lingkungan.trim()) {
+    const lingkName = normalizeWilayahTerms(lingkungan).replace(/^Lingkungan\s+/i, '');
+    if (!raw.toLowerCase().includes(lingkName.toLowerCase())) {
+      parts.push(`Lingkungan ${lingkName}`);
+    }
+  }
+  parts.push(`RT. ${rt.padStart(3, '0')} RW. ${rw.padStart(3, '0')}`);
+  return { line1: parts.join(' '), line2 };
+}
+
+export function getF09PelaporAlamatLines(
+  f: Record<string, string>,
+  lingkungan: string,
+  rt: string,
+  rw: string
+): { line1: string; line2: string } {
+  // Jika dicentang sama dengan alamat Almarhum/Almarhumah, samakan persis formatnya (tanpa "Desa/Kel")
+  if (f.pelaporAlamatSama === 'true') {
+    return getF09AlmarhumAlamatLines(f.jenazahAlamat, lingkungan, rt, rw);
+  }
+
+  const hasStructured = Boolean(
+    f.pelaporDusun || f.pelaporRt || f.pelaporRw || f.pelaporDesa || f.pelaporKecamatan || f.pelaporKabKota
+  );
+  if (!hasStructured) {
+    return {
+      line1: normalizeWilayahTerms(f.pelaporAlamat || '-'),
+      line2: KELURAHAN_INFO.wilayahSuffix,
+    };
+  }
+
+  const line1Parts: string[] = [];
+  const dusun = normalizeWilayahTerms(f.pelaporDusun || '');
+  if (dusun) {
+    line1Parts.push(
+      /^(dusun|lingkungan|jl\.?|jalan|kp\.?|kampung)/i.test(dusun)
+        ? dusun
+        : `Lingkungan/Dusun ${dusun}`
+    );
+  }
+  const pRt = (f.pelaporRt || '').trim();
+  const pRw = (f.pelaporRw || '').trim();
+  if (pRt || pRw) {
+    const rtText = pRt ? `RT. ${pRt.padStart(3, '0')}` : '';
+    const rwText = pRw ? `RW. ${pRw.padStart(3, '0')}` : '';
+    line1Parts.push([rtText, rwText].filter(Boolean).join(' '));
+  }
+
+  const line2Parts: string[] = [];
+  const desa = normalizeWilayahTerms(f.pelaporDesa || '');
+  if (desa) {
+    line2Parts.push(/^(desa|kelurahan)/i.test(desa) ? desa : `Desa/Kelurahan ${desa}`);
+  }
+  const kec = normalizeWilayahTerms(f.pelaporKecamatan || '');
+  if (kec) {
+    line2Parts.push(/^kec\.?|^kecamatan/i.test(kec) ? kec : `Kecamatan ${kec}`);
+  }
+  const kabKota = normalizeWilayahTerms(f.pelaporKabKota || '');
+  if (kabKota) {
+    line2Parts.push(kabKota);
+  }
+
+  return {
+    line1: line1Parts.join(' ') || '-',
+    line2: line2Parts.join(' '),
+  };
+}
+
+export function composePelaporAlamat(parts: {
+  dusun?: string;
+  rt?: string;
+  rw?: string;
+  desa?: string;
+  kecamatan?: string;
+  kabKota?: string;
+  sameAsAlmarhum?: boolean;
+}): string {
+  const dusun = normalizeWilayahTerms(parts.dusun || '');
+  const rt = (parts.rt || '').trim();
+  const rw = (parts.rw || '').trim();
+  const desa = normalizeWilayahTerms(parts.desa || '');
+  const kecamatan = normalizeWilayahTerms(parts.kecamatan || '');
+  const kabKota = normalizeWilayahTerms(parts.kabKota || '');
+
+  const line1Parts: string[] = [];
+  if (dusun) {
+    line1Parts.push(
+      /^(dusun|lingkungan|jl\.?|jalan|kp\.?|kampung)/i.test(dusun)
+        ? dusun
+        : `Lingkungan/Dusun ${dusun}`
+    );
+  }
+  if (rt || rw) {
+    const rtText = rt ? `RT. ${rt.padStart(3, '0')}` : '';
+    const rwText = rw ? `RW. ${rw.padStart(3, '0')}` : '';
+    line1Parts.push([rtText, rwText].filter(Boolean).join(' '));
+  }
+
+  const line2Parts: string[] = [];
+  if (desa) {
+    const desaFormatted = parts.sameAsAlmarhum
+      ? /^kelurahan/i.test(desa)
+        ? desa
+        : `Kelurahan ${desa.replace(/^desa\s*/i, '')}`
+      : /^(desa|kelurahan)/i.test(desa)
+      ? desa
+      : `Desa/Kelurahan ${desa}`;
+    line2Parts.push(desaFormatted);
+  }
+  if (kecamatan) {
+    line2Parts.push(/^kec\.?|^kecamatan/i.test(kecamatan) ? kecamatan : `Kecamatan ${kecamatan}`);
+  }
+  if (kabKota) {
+    line2Parts.push(kabKota);
+  }
+
+  return [line1Parts.join(' '), line2Parts.join(' ')].filter(Boolean).join('\n');
 }
 
 export function getLetterNumber(

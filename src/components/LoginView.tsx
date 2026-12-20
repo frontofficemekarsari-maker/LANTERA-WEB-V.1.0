@@ -435,7 +435,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   rows={2}
                   value={forgotNote}
                   onChange={(e) => setForgotNote(e.target.value)}
-                  placeholder="Contoh: Ketua RT 001 RW 002 Lingk. Sukarame"
+                  placeholder="Contoh: Ketua RT 001 RW 002 Lingkungan Sukarame"
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>

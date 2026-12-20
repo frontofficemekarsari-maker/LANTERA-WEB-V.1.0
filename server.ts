@@ -104,7 +104,14 @@ interface StoredApplication {
   rejectionReason?: string;
   rejectedByRole?: UserRole;
   formData: Record<string, string>;
-  familyMembers?: { nama: string; ttl: string; shdk: string; ket: string }[];
+  familyMembers?: {
+    nama: string;
+    nik?: string;
+    ttl: string;
+    alamat?: string;
+    shdk?: string;
+    ket: string;
+  }[];
   attachments: StoredAttachmentMeta[];
   history: {
     id: string;
@@ -427,6 +434,104 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
 });
 
+// Proxy referensi wilayah Indonesia (Provinsi -> Kab/Kota -> Kecamatan -> Desa/Kelurahan)
+interface WilayahOption {
+  code: string;
+  name: string;
+}
+const wilayahCache = new Map<string, { data: WilayahOption[]; fetchedAt: number }>();
+const WILAYAH_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+async function fetchWilayahData(cacheKey: string, upstreamUrl: string): Promise<WilayahOption[]> {
+  const cached = wilayahCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < WILAYAH_CACHE_TTL_MS) {
+    return cached.data;
+  }
+  const upstream = await fetch(upstreamUrl, {
+    signal: AbortSignal.timeout(8000),
+    headers: { Accept: 'application/json' },
+  });
+  if (!upstream.ok) {
+    throw new Error(`Upstream status ${upstream.status}`);
+  }
+  const json = (await upstream.json()) as { data?: unknown };
+  const rawList = Array.isArray(json?.data) ? json.data : [];
+  const data: WilayahOption[] = rawList
+    .filter(
+      (item: unknown): item is { code: string; name: string } =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as any).code === 'string' &&
+        typeof (item as any).name === 'string'
+    )
+    .map((item) => ({
+      code: item.code.trim(),
+      name: item.name.trim(),
+    }));
+  wilayahCache.set(cacheKey, { data, fetchedAt: Date.now() });
+  return data;
+}
+
+app.get('/api/wilayah/provinces', requireAuth, async (_req, res) => {
+  try {
+    const data = await fetchWilayahData('provinces', 'https://wilayah.id/api/provinces.json');
+    res.json({ data });
+  } catch {
+    res.status(502).json({ error: 'Gagal memuat daftar provinsi.' });
+  }
+});
+
+app.get('/api/wilayah/regencies/:code', requireAuth, async (req, res) => {
+  const code = String(req.params.code || '').trim();
+  if (!/^\d{2}$/.test(code)) {
+    res.status(400).json({ error: 'Kode provinsi tidak valid.' });
+    return;
+  }
+  try {
+    const data = await fetchWilayahData(
+      `regencies:${code}`,
+      `https://wilayah.id/api/regencies/${code}.json`
+    );
+    res.json({ data });
+  } catch {
+    res.status(502).json({ error: 'Gagal memuat daftar kabupaten/kota.' });
+  }
+});
+
+app.get('/api/wilayah/districts/:code', requireAuth, async (req, res) => {
+  const code = String(req.params.code || '').trim();
+  if (!/^\d{2}\.\d{2}$/.test(code)) {
+    res.status(400).json({ error: 'Kode kabupaten/kota tidak valid.' });
+    return;
+  }
+  try {
+    const data = await fetchWilayahData(
+      `districts:${code}`,
+      `https://wilayah.id/api/districts/${code}.json`
+    );
+    res.json({ data });
+  } catch {
+    res.status(502).json({ error: 'Gagal memuat daftar kecamatan.' });
+  }
+});
+
+app.get('/api/wilayah/villages/:code', requireAuth, async (req, res) => {
+  const code = String(req.params.code || '').trim();
+  if (!/^\d{2}\.\d{2}\.\d{2}$/.test(code)) {
+    res.status(400).json({ error: 'Kode kecamatan tidak valid.' });
+    return;
+  }
+  try {
+    const data = await fetchWilayahData(
+      `villages:${code}`,
+      `https://wilayah.id/api/villages/${code}.json`
+    );
+    res.json({ data });
+  } catch {
+    res.status(502).json({ error: 'Gagal memuat daftar desa/kelurahan.' });
+  }
+});
+
 // Auth setup status (no secret leakage)
 app.get('/api/auth/setup-status', (_req, res) => {
   res.json({
@@ -704,7 +809,14 @@ app.post(
       }
     }
 
-    const familyMembers: { nama: string; ttl: string; shdk: string; ket: string }[] = [];
+    const familyMembers: {
+      nama: string;
+      nik?: string;
+      ttl: string;
+      alamat?: string;
+      shdk?: string;
+      ket: string;
+    }[] = [];
     if (Array.isArray(body.familyMembers)) {
       for (const row of body.familyMembers.slice(0, 20)) {
         if (row && typeof row === 'object') {
@@ -712,8 +824,10 @@ app.post(
           if (nama) {
             familyMembers.push({
               nama,
+              nik: sanitizeText(row.nik, 30) || undefined,
               ttl: sanitizeText(row.ttl, 120),
-              shdk: sanitizeText(row.shdk, 60),
+              alamat: sanitizeText(row.alamat, 240) || undefined,
+              shdk: sanitizeText(row.shdk, 60) || undefined,
               ket: sanitizeText(row.ket, 80),
             });
           }
@@ -833,8 +947,10 @@ app.put(
         .filter((r: any) => r && typeof r.nama === 'string' && r.nama.trim())
         .map((r: any) => ({
           nama: sanitizeText(r.nama, 120),
+          nik: sanitizeText(r.nik, 30) || undefined,
           ttl: sanitizeText(r.ttl, 120),
-          shdk: sanitizeText(r.shdk, 60),
+          alamat: sanitizeText(r.alamat, 240) || undefined,
+          shdk: sanitizeText(r.shdk, 60) || undefined,
           ket: sanitizeText(r.ket, 80),
         }));
     }

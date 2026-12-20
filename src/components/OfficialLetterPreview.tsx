@@ -4,6 +4,7 @@ import {
   formatRupiah,
   getF09AlmarhumAlamatLines,
   getF09PelaporAlamatLines,
+  getF11AsalAlamatLines,
   getFullAddress,
   getLetterNumber,
   KELURAHAN_INFO,
@@ -18,22 +19,37 @@ interface OfficialLetterPreviewProps {
   application: LetterApplication;
 }
 
-const KopSurat: React.FC = () => (
-  <div className="text-center pb-2 mb-4 border-b-[3px] border-double border-black relative">
-    <div className="flex items-center justify-center gap-4">
+const KopSurat: React.FC<{ variant?: 'standard' | 'f07' }> = ({ variant = 'standard' }) => (
+  <div className={variant === 'f07' ? 'w-full mb-4' : 'w-full mb-5'}>
+    <div className="relative min-h-[30mm] w-full flex items-center justify-center">
       <img
         src={KOTA_BANJAR_LOGO}
         alt="Lambang Kota Banjar"
-        className="w-16 h-20 object-contain shrink-0"
+        className="absolute left-0 top-1/2 -translate-y-1/2 w-[22mm] h-[30mm] object-contain"
         referrerPolicy="no-referrer"
       />
-      <div className="flex-1 text-center pr-6">
-        <div className="font-bold text-[14pt] leading-tight">{KELURAHAN_INFO.pemerintah}</div>
-        <div className="font-bold text-[14pt] leading-tight">{KELURAHAN_INFO.kecamatan}</div>
-        <div className="font-bold text-[16pt] leading-tight">{KELURAHAN_INFO.kelurahan}</div>
-        <div className="text-[9.5pt] leading-snug mt-0.5">{KELURAHAN_INFO.alamat}</div>
-        <div className="text-[9.5pt] leading-snug">{KELURAHAN_INFO.website}</div>
+      <div className="w-full text-center flex flex-col items-center">
+        <div className="font-bold text-[18pt] leading-[1.08] tracking-[0.015em] text-center">
+          {KELURAHAN_INFO.pemerintah}
+        </div>
+        <div className="font-bold text-[18pt] leading-[1.08] tracking-[0.015em] text-center">
+          {KELURAHAN_INFO.kecamatan}
+        </div>
+        <div className="font-bold text-[20pt] leading-[1.1] tracking-[0.015em] text-center">
+          {KELURAHAN_INFO.kelurahan}
+        </div>
+        <div className="text-[9.5pt] leading-[1.25] mt-[1mm] whitespace-nowrap text-center">
+          {KELURAHAN_INFO.alamat}
+        </div>
+        <div className="text-[9.5pt] leading-[1.2] text-center">
+          Website : <span className="underline">www.kelurahanmekarsari.banjarkota.go.id</span>
+        </div>
       </div>
+    </div>
+    <div className="mt-[1.8mm] w-full">
+      <div className="h-[2.7pt] bg-black w-full" />
+      <div className="h-[1pt] bg-white w-full" />
+      <div className="h-[0.9pt] bg-black w-full" />
     </div>
   </div>
 );
@@ -50,13 +66,16 @@ const SignatureBlock: React.FC<{ application: LetterApplication }> = ({ applicat
   const sig = SIGNATORIES[application.assignedSignatoryId] || SIGNATORIES.LURAH;
   return (
     <div className="mt-8 flex justify-end">
-      <div className="w-[310px] text-[12pt] leading-snug">
-        <div>Mekarsari, {formatIndonesianDate(application.createdAt)}</div>
-        <div>{sig.jabatanLine1}</div>
-        <div className="pl-6">{sig.jabatanLine2}</div>
-        <div className="h-16" />
-        <div className="pl-6 font-bold underline">{sig.name}</div>
-        <div className="pl-6">{sig.nip}</div>
+      <div className="min-w-[335px] text-[12pt] leading-snug">
+        <div className="pl-7 whitespace-nowrap">
+          Mekarsari, {formatIndonesianDate(application.createdAt)}
+        </div>
+        <div className="whitespace-nowrap">{sig.jabatanLine1}</div>
+        <div className="pl-7 whitespace-nowrap">{sig.jabatanLine2}</div>
+        {sig.jabatanLine3 && <div className="pl-7 whitespace-nowrap">{sig.jabatanLine3}</div>}
+        <div className="h-[22mm]" />
+        <div className="pl-7 font-bold underline whitespace-nowrap">{sig.name}</div>
+        <div className="pl-7 whitespace-nowrap">{sig.nip}</div>
       </div>
     </div>
   );
@@ -153,13 +172,14 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
                   </div>
                   <div className="mt-1">Surat keterangan ini dibuat atas dasar yang sebenarnya.</div>
                 </div>
-                <div className="mt-5 pl-20 text-[8pt]">
-                  <div>Mekarsari, {formatIndonesianDate(application.createdAt)}</div>
+                <div className="mt-5 pl-16 text-[8pt] leading-snug">
+                  <div className="pl-4">Mekarsari, {formatIndonesianDate(application.createdAt)}</div>
                   <div>{sig.jabatanLine1}</div>
-                  <div className="pl-3">{sig.jabatanLine2}</div>
+                  <div className="pl-4">{sig.jabatanLine2}</div>
+                  {sig.jabatanLine3 && <div className="pl-4">{sig.jabatanLine3}</div>}
                   <div className="h-10" />
-                  <div className="pl-3 font-bold underline">{sig.name}</div>
-                  <div className="pl-3">{sig.nip}</div>
+                  <div className="pl-4 font-bold underline">{sig.name}</div>
+                  <div className="pl-4">{sig.nip}</div>
                 </div>
               </div>
             </div>
@@ -169,8 +189,160 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
     );
   }
 
+  // Special F.07 Surat Pengantar PBI JKN official format matching attached PDF
+  if (application.letterCode === 'F.07') {
+    const sig = SIGNATORIES[application.assignedSignatoryId] || SIGNATORIES.LURAH;
+    const defaultAddrLine1 = `Lingkungan ${application.lingkungan}`;
+    const defaultAddrLine2 = `RT. ${application.rt.padStart(3, '0')} RW. ${application.rw.padStart(3, '0')}`;
+    const rows =
+      application.familyMembers && application.familyMembers.length > 0
+        ? application.familyMembers
+        : [
+            {
+              nama: f.nama || application.applicantName,
+              nik: f.nik || application.applicantNik || '-',
+              ttl: f.ttl || '-',
+              alamat: '',
+              ket: 'Baru / Tidak Aktif',
+            },
+          ];
+
+    return (
+      <div className="official-letter-sheet mx-auto max-w-[210mm] min-h-[297mm] bg-white border border-slate-300 shadow-sm px-[14mm] py-[11mm] text-[11pt] leading-snug">
+        <KopSurat variant="f07" />
+
+        <div className="text-right mb-3 text-[11pt]">
+          Mekarsari, {formatIndonesianDate(application.createdAt)}
+        </div>
+
+        <table className="mb-4 text-[11pt]">
+          <tbody>
+            <tr>
+              <td className="align-top pr-3 w-24">Nomor</td>
+              <td className="align-top pr-2 w-4">:</td>
+              <td className="align-top">{nomor}</td>
+            </tr>
+            <tr>
+              <td className="align-top pr-3">Sifat</td>
+              <td className="align-top pr-2">:</td>
+              <td className="align-top">{f.sifat || 'Penting'}</td>
+            </tr>
+            <tr>
+              <td className="align-top pr-3">Lampiran</td>
+              <td className="align-top pr-2">:</td>
+              <td className="align-top">{f.lampiran || '1 (satu) berkas'}</td>
+            </tr>
+            <tr>
+              <td className="align-top pr-3">Perihal</td>
+              <td className="align-top pr-2">:</td>
+              <td className="align-top font-bold">
+                {f.perihal || 'Pengantar Permohonan Usulan Kepesertaan PBI JKN'}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div className="mb-4 text-[11pt] leading-snug">
+          <div>Yth :</div>
+          <div className="font-bold">Kepala Dinas Sosial, Pemberdayaan</div>
+          <div className="font-bold">Perempuan dan Perlindungan Anak Kota Banjar</div>
+          <div className="pl-10">di</div>
+          <div className="pl-10 font-bold">BANJAR</div>
+        </div>
+
+        <p className="mb-3 text-justify indent-8">
+          Dengan hormat, dengan ini kami sampaikan permohonan usulan kepesertaan Penerima Bantuan
+          Iuran Jaminan Kesehatan Nasional (PBI JKN) bagi warga masyarakat Kelurahan Mekarsari
+          Kecamatan Banjar Kota Banjar yang saat ini belum memiliki Kartu Jaminan Kesehatan,
+          sebagai berikut :
+        </p>
+
+        <table className="w-full table-fixed border-collapse border border-black mb-3 text-[9.5pt]">
+          <thead>
+            <tr className="bg-slate-50">
+              <th className="border border-black px-1.5 py-1.5 text-center w-[9mm]">No</th>
+              <th className="border border-black px-2 py-1.5 text-center w-[36mm]">Nama Lengkap</th>
+              <th className="border border-black px-1.5 py-1.5 text-center w-[35mm]">NIK</th>
+              <th className="border border-black px-2 py-1.5 text-center w-[34mm]">Tempat/Tgl. Lahir</th>
+              <th className="border border-black px-2 py-1.5 text-center w-[42mm]">Alamat (RT/RW)</th>
+              <th className="border border-black px-1.5 py-1.5 text-center w-[26mm]">Keterangan</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((m, idx) => {
+              const displayNik =
+                (m.nik && m.nik.trim()) ||
+                (rows.length === 1 ? application.applicantNik || f.nik || '' : '') ||
+                '-';
+              return (
+                <tr key={idx}>
+                  <td className="border border-black px-1.5 py-1.5 text-center align-top">
+                    {idx + 1}
+                  </td>
+                  <td className="border border-black px-2 py-1.5 align-top break-words">
+                    {m.nama || '-'}
+                  </td>
+                  <td className="border border-black px-1 py-1.5 text-center align-top text-[9pt] tabular-nums whitespace-nowrap">
+                    {displayNik}
+                  </td>
+                  <td className="border border-black px-2 py-1.5 align-top break-words">
+                    {m.ttl || '-'}
+                  </td>
+                  <td className="border border-black px-2 py-1.5 align-top break-words">
+                    {m.alamat && m.alamat.trim() ? (
+                      <div>{m.alamat.trim()}</div>
+                    ) : (
+                      <>
+                        <div>{defaultAddrLine1}</div>
+                        <div>{defaultAddrLine2}</div>
+                      </>
+                    )}
+                  </td>
+                  <td className="border border-black px-1.5 py-1.5 text-center align-top break-words">
+                    {m.ket || 'Baru / Tidak Aktif'}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+
+        <div className="mb-1 text-[11pt]">
+          Sebagai bahan pertimbangan, turut kami lampirkan berkas persyaratan sebagai berikut:
+        </div>
+        <ol className="list-decimal pl-10 mb-2 text-[11pt] space-y-0.5">
+          <li>Fotokopi Kartu Keluarga (KK) dan KTP-el pemohon;</li>
+          <li>Surat Keterangan dari Fasilitas Kesehatan.</li>
+        </ol>
+        <p className="text-justify indent-8 mb-6">
+          Demikian permohonan ini kami sampaikan, agar dapat diproses dan ditindaklanjuti sesuai
+          dengan ketentuan yang berlaku. Atas perhatian dan kerja samanya kami ucapkan terima kasih.
+        </p>
+
+        <div className="mt-6 flex justify-end">
+          <div className="min-w-[310px] text-[11pt] leading-snug">
+            <div className="whitespace-nowrap">{sig.jabatanLine1}</div>
+            <div className="pl-7 whitespace-nowrap">{sig.jabatanLine2}</div>
+            {sig.jabatanLine3 && <div className="pl-7 whitespace-nowrap">{sig.jabatanLine3}</div>}
+            <div className="h-[22mm]" />
+            <div className="pl-7 font-bold underline whitespace-nowrap">{sig.name}</div>
+            <div className="pl-7 whitespace-nowrap">{sig.nip}</div>
+          </div>
+        </div>
+
+        <div className="mt-6 text-[10.5pt] leading-snug">
+          <div className="underline">Tembusan:</div>
+          <ol className="list-decimal pl-6 mt-0.5">
+            <li>Yth. Camat Banjar (sebagai laporan)</li>
+            <li>Arsip</li>
+          </ol>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="official-letter-sheet mx-auto max-w-[210mm] min-h-[270mm] bg-white border border-slate-300 shadow-sm px-12 py-10 text-[12pt] leading-relaxed">
+    <div className="official-letter-sheet mx-auto max-w-[210mm] min-h-[297mm] bg-white border border-slate-300 shadow-sm px-[20mm] py-[12mm] text-[12pt] leading-relaxed">
       <KopSurat />
 
       <div className="text-center mb-6">
@@ -179,71 +351,60 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
       </div>
 
       <p className="mb-4 text-justify">
-        Yang bertanda tangan di bawah ini Lurah Mekarsari Kecamatan Banjar Kota Banjar,
-        menerangkan dengan sebenarnya bahwa :
+        {application.letterCode === 'F.11' || application.letterCode === 'F.20'
+          ? 'Yang bertanda tangan di bawah ini, Lurah Mekarsari Kecamatan Banjar Kota Banjar, menerangkan seseorang :'
+          : application.letterCode === 'F.22'
+          ? 'Yang bertanda tangan di bawah ini Lurah Mekarsari Kecamatan Banjar Kota Banjar, menerangkan dengan sebenarnya bahwa :'
+          : 'Yang bertanda tangan di bawah ini, Lurah Mekarsari Kecamatan Banjar Kota Banjar, menerangkan bahwa :'}
       </p>
 
-      {application.letterCode === 'F.07' && (
-        <>
-          <table className="w-full ml-6 mb-4 text-[12pt]">
-            <tbody>
-              <DataRow label="Nama" value={f.nama || application.applicantName} />
-              <DataRow label="Tempat/Tgl. Lahir" value={f.ttl} />
-              <DataRow label="Jenis Kelamin" value={f.jenisKelamin} />
-              <DataRow label="Status Perkawinan" value={f.statusPerkawinan} />
-              <DataRow label="Agama" value={f.agama} />
-              <DataRow label="Pekerjaan" value={f.pekerjaan} />
-              <DataRow
-                label="Alamat"
-                value={
-                  <>
-                    <div>{fullAddr}</div>
-                    <div>{KELURAHAN_INFO.wilayahSuffix}</div>
-                  </>
-                }
-              />
-            </tbody>
-          </table>
-          <p className="mb-3 text-justify">
-            Orang tersebut di atas adalah benar warga penduduk Kelurahan Mekarsari Kecamatan Banjar
-            Kota Banjar, dan menurut keterangan dari yang bersangkutan saat ini tidak memiliki Kartu
-            Jaminan Kesehatan Nasional ( JKN ) baik Mandiri, PBI, maupun KIS. Dengan beranggota
-            keluarga sebagai berikut :
-          </p>
-          <table className="w-full border-collapse border border-black mb-4 text-[11pt]">
-            <thead>
-              <tr className="bg-slate-50">
-                <th className="border border-black px-2 py-1.5 text-center w-10">NO</th>
-                <th className="border border-black px-2 py-1.5 text-center">NAMA</th>
-                <th className="border border-black px-2 py-1.5 text-center">TEMPAT/TANGGAL LAHIR</th>
-                <th className="border border-black px-2 py-1.5 text-center w-28">SHDK</th>
-                <th className="border border-black px-2 py-1.5 text-center w-24">KET</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(application.familyMembers && application.familyMembers.length > 0
-                ? application.familyMembers
-                : [{ nama: f.nama || application.applicantName, ttl: f.ttl || '-', shdk: 'Kepala Keluarga', ket: '-' }]
-              ).map((m, idx) => (
-                <tr key={idx}>
-                  <td className="border border-black px-2 py-1 text-center">{idx + 1}</td>
-                  <td className="border border-black px-2 py-1">{m.nama}</td>
-                  <td className="border border-black px-2 py-1">{m.ttl}</td>
-                  <td className="border border-black px-2 py-1 text-center">{m.shdk}</td>
-                  <td className="border border-black px-2 py-1 text-center">{m.ket || '-'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="mb-1">Surat Keterangan ini dibuat untuk melengkapi persyaratan ke:</p>
-          <div className="text-center font-bold my-2">
-            &ldquo; {f.keperluan || def.defaultKeperluan} &rdquo;
-          </div>
-          <p className="text-justify">
-            Demikian Surat Keterangan ini kami buat, untuk dipergunakan sebagaimana mestinya.
-          </p>
-        </>
-      )}
+      {application.letterCode === 'F.11' && (() => {
+        const asal = getF11AsalAlamatLines(f, application.lingkungan, application.rt, application.rw);
+        return (
+          <>
+            <table className="w-full ml-6 mb-4 text-[12pt]">
+              <tbody>
+                <DataRow label="Nama" value={f.nama || application.applicantName} />
+                <DataRow label="Tempat/Tgl. Lahir" value={f.ttl} />
+                <DataRow label="Jenis Kelamin" value={f.jenisKelamin} />
+                <DataRow label="Agama" value={f.agama} />
+                <DataRow label="Status Perkawinan" value={f.statusPerkawinan} />
+                <DataRow label="Pekerjaan" value={f.pekerjaan} />
+                <DataRow
+                  label="Alamat"
+                  value={
+                    <>
+                      <div>{asal.line1}</div>
+                      <div>{asal.line2}</div>
+                    </>
+                  }
+                />
+                <DataRow
+                  label="Alamat Domisili"
+                  value={
+                    <>
+                      <div>{fullAddr}</div>
+                      <div>{KELURAHAN_INFO.wilayahSuffix}.</div>
+                    </>
+                  }
+                />
+              </tbody>
+            </table>
+            <p className="mb-3 text-justify indent-8">
+              Bahwa orang tersebut menurut keterangan dari Ketua RT/RW setempat, benar saat ini
+              tinggal/berdomisili di {fullAddr} {KELURAHAN_INFO.wilayahSuffix}.
+            </p>
+            <p className="mb-1 indent-8">Surat keterangan ini akan dipergunakan untuk keperluan :</p>
+            <div className="text-center font-bold my-2">
+              &ldquo; {f.keperluan || def.defaultKeperluan} &rdquo;
+            </div>
+            <p className="text-justify indent-8">
+              Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan
+              sebagaimana mestinya.
+            </p>
+          </>
+        );
+      })()}
 
       {application.letterCode === 'F.13' && (
         <>
@@ -407,7 +568,7 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
         </>
       )}
 
-      {['F.11', 'F.19', 'F.20', 'F.24', 'F.27', 'F.28', 'F.38'].includes(application.letterCode) && (
+      {['F.19', 'F.20', 'F.24', 'F.27', 'F.28', 'F.38'].includes(application.letterCode) && (
         <>
           <table className="w-full ml-6 mb-4 text-[12pt]">
             <tbody>
@@ -415,15 +576,46 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
                 label={application.letterCode === 'F.28' ? 'Nama Pemilik' : 'Nama'}
                 value={f.nama || application.applicantName}
               />
-              {f.nik && <DataRow label="NIK" value={f.nik} />}
+              {(application.letterCode === 'F.19' ||
+                application.letterCode === 'F.27' ||
+                application.letterCode === 'F.28') &&
+                f.nik && <DataRow label="NIK" value={f.nik} />}
               <DataRow label="Tempat/Tgl. Lahir" value={f.ttl} />
-              {f.jenisKelamin && <DataRow label="Jenis Kelamin" value={f.jenisKelamin} />}
-              {f.statusPerkawinan && <DataRow label="Status Perkawinan" value={f.statusPerkawinan} />}
-              {application.letterCode === 'F.20' && (
-                <DataRow label="Status" value={f.statusJandaDuda} />
+              {application.letterCode === 'F.38' ? (
+                <>
+                  {f.statusPerkawinan && (
+                    <DataRow label="Status Perkawinan" value={f.statusPerkawinan} />
+                  )}
+                  {f.jenisKelamin && <DataRow label="Jenis Kelamin" value={f.jenisKelamin} />}
+                  {f.agama && <DataRow label="Agama" value={f.agama} />}
+                  <DataRow label="Pekerjaan" value={f.pekerjaan} />
+                </>
+              ) : application.letterCode === 'F.20' ? (
+                <>
+                  {f.jenisKelamin && <DataRow label="Jenis Kelamin" value={f.jenisKelamin} />}
+                  <DataRow label="Pekerjaan" value={f.pekerjaan} />
+                  {f.agama && <DataRow label="Agama" value={f.agama} />}
+                  <DataRow label="Status" value={f.statusJandaDuda} />
+                </>
+              ) : application.letterCode === 'F.24' ? (
+                <>
+                  {f.jenisKelamin && <DataRow label="Jenis Kelamin" value={f.jenisKelamin} />}
+                  {f.agama && <DataRow label="Agama" value={f.agama} />}
+                  {f.statusPerkawinan && (
+                    <DataRow label="Status Perkawinan" value={f.statusPerkawinan} />
+                  )}
+                  <DataRow label="Pekerjaan" value={f.pekerjaan} />
+                </>
+              ) : (
+                <>
+                  {f.jenisKelamin && <DataRow label="Jenis Kelamin" value={f.jenisKelamin} />}
+                  {f.statusPerkawinan && (
+                    <DataRow label="Status Perkawinan" value={f.statusPerkawinan} />
+                  )}
+                  {f.agama && <DataRow label="Agama" value={f.agama} />}
+                  <DataRow label="Pekerjaan" value={f.pekerjaan} />
+                </>
               )}
-              {f.agama && <DataRow label="Agama" value={f.agama} />}
-              <DataRow label="Pekerjaan" value={f.pekerjaan} />
               {application.letterCode === 'F.28' && (
                 <>
                   <DataRow label="Nama Usaha" value={f.namaUsaha} />
@@ -443,9 +635,7 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
             </tbody>
           </table>
 
-          <p className="mb-3 text-justify">
-            {application.letterCode === 'F.11' &&
-              `Benar orang tersebut di atas berdasarkan keterangan Ketua RT/RW setempat benar bertempat tinggal / berdomisili di ${fullAddr} ${KELURAHAN_INFO.wilayahSuffix}.`}
+          <p className="mb-3 text-justify indent-8">
             {application.letterCode === 'F.19' &&
               'Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut pernyataan yang bersangkutan serta berdasarkan keterangan Ketua RT/RW setempat benar berstatus Belum Menikah.'}
             {application.letterCode === 'F.20' &&
@@ -465,11 +655,11 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
             )}
           </p>
 
-          <p className="mb-1">Surat keterangan ini akan dipergunakan untuk keperluan :</p>
+          <p className="mb-1 indent-8">Surat keterangan ini akan dipergunakan untuk keperluan :</p>
           <div className="text-center font-bold my-2">
             &ldquo; {f.keperluan || def.defaultKeperluan} &rdquo;
           </div>
-          <p className="text-justify">
+          <p className="text-justify indent-8">
             Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana
             mestinya.
           </p>

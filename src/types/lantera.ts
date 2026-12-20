@@ -52,14 +52,17 @@ export interface Signatory {
   label: string;
   jabatanLine1: string;
   jabatanLine2: string;
+  jabatanLine3?: string;
   name: string;
   nip: string;
 }
 
 export interface FamilyMemberRow {
   nama: string;
+  nik?: string;
   ttl: string;
-  shdk: string;
+  shdk?: string;
+  alamat?: string;
   ket: string;
 }
 

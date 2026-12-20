@@ -494,7 +494,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                     className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
                   >
                     {LINGKUNGAN_OPTIONS.map((l) => (
-                      <option key={l} value={l}>Lingk. {l}</option>
+                      <option key={l} value={l}>Lingkungan {l}</option>
                     ))}
                   </select>
                   <select

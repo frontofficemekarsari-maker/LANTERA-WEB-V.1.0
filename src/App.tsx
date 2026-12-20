@@ -591,7 +591,7 @@ export default function App() {
                                   {app.applicantName}
                                 </div>
                                 <div className="text-[11px] text-slate-500">
-                                  Lingk. {app.lingkungan} · RT {app.rt} / RW {app.rw}
+                                  Lingkungan {app.lingkungan} · RT {app.rt} / RW {app.rw}
                                 </div>
                               </td>
                               <td className="px-5 py-3.5 whitespace-nowrap">

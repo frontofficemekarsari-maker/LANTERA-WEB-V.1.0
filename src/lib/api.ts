@@ -216,4 +216,22 @@ export const api = {
       `/api/admin/reset-requests/${encodeURIComponent(id)}/resolve`,
       { method: 'POST' }
     ),
+
+  getWilayahProvinces: () =>
+    apiFetch<{ data: { code: string; name: string }[] }>('/api/wilayah/provinces'),
+
+  getWilayahRegencies: (provinceCode: string) =>
+    apiFetch<{ data: { code: string; name: string }[] }>(
+      `/api/wilayah/regencies/${encodeURIComponent(provinceCode)}`
+    ),
+
+  getWilayahDistricts: (regencyCode: string) =>
+    apiFetch<{ data: { code: string; name: string }[] }>(
+      `/api/wilayah/districts/${encodeURIComponent(regencyCode)}`
+    ),
+
+  getWilayahVillages: (districtCode: string) =>
+    apiFetch<{ data: { code: string; name: string }[] }>(
+      `/api/wilayah/villages/${encodeURIComponent(districtCode)}`
+    ),
 };

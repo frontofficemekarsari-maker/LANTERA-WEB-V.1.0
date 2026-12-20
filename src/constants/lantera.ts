@@ -15,7 +15,7 @@ export const KELURAHAN_INFO = {
   pemerintah: 'PEMERINTAH KOTA BANJAR',
   kecamatan: 'KECAMATAN BANJAR',
   kelurahan: 'KELURAHAN MEKARSARI',
-  alamat: 'Jalan Tentara Pelajar No. 12. Banjar 46321 Jawa Barat Telepon (0265) 744323',
+  alamat: 'Jalan Tentara Pelajar No. 12 Banjar 46321 Jawa Barat Telepon ( 0265 ) 744323',
   website: 'Website : www.kelurahanmekarsari.banjarkota.go.id',
   wilayahSuffix: 'Kelurahan Mekarsari Kecamatan Banjar Kota Banjar',
   shortWilayahSuffix: 'Kel. Mekarsari Kec. Banjar Kota Banjar',
@@ -62,39 +62,43 @@ export const SIGNATORIES: Record<SignatoryId, Signatory> = {
     jabatanLine1: 'An. Camat Banjar',
     jabatanLine2: 'Lurah Mekarsari',
     name: 'ASEP INTAN YULIANA, S.STP., M.AP',
-    nip: 'NIP. 199207292015071003',
+    nip: 'NIP. 19920729 201507 1 003',
   },
   SEKLUR: {
     id: 'SEKLUR',
     label: 'Sekretaris Lurah (Seklur)',
     jabatanLine1: 'An. Lurah Mekarsari',
-    jabatanLine2: 'Seklur',
+    jabatanLine2: 'U.b.',
+    jabatanLine3: 'Seklur',
     name: 'MASTUTI',
-    nip: 'NIP. 197107121994122005',
+    nip: 'NIP. 19710712 199412 2 005',
   },
   KASI_PEMERINTAHAN: {
     id: 'KASI_PEMERINTAHAN',
     label: 'Kasi Pemerintahan',
     jabatanLine1: 'An. Lurah Mekarsari',
-    jabatanLine2: 'Kasi Pemerintahan',
-    name: 'NANDANG SUTIA',
-    nip: 'NIP. 198302242008011003',
+    jabatanLine2: 'U.b.',
+    jabatanLine3: 'Kasi Pemerintahan',
+    name: 'NANDANG SUTIA, S.IP',
+    nip: 'NIP. 19830224 200801 1 003',
   },
   KASI_EKBANG: {
     id: 'KASI_EKBANG',
     label: 'Kasi Ekbang',
     jabatanLine1: 'An. Lurah Mekarsari',
-    jabatanLine2: 'Kasi Ekbang',
+    jabatanLine2: 'U.b.',
+    jabatanLine3: 'Kasi Ekbang',
     name: 'BUDIAMAN PRACITA, A.Md',
-    nip: 'NIP. 198210092009021007',
+    nip: 'NIP. 19821009 200902 1 007',
   },
   KASI_KESMAS: {
     id: 'KASI_KESMAS',
     label: 'Kasi Kesmas',
     jabatanLine1: 'An. Lurah Mekarsari',
-    jabatanLine2: 'Kasi Kesmas',
+    jabatanLine2: 'U.b.',
+    jabatanLine3: 'Kasi Kesmas',
     name: 'BENNY GANI PERMANA, S.Pd',
-    nip: 'NIP. 197711272003121008',
+    nip: 'NIP. 19771127 200312 1 008',
   },
 };
 
@@ -205,24 +209,31 @@ export const RW_DECLARATION_TEXT =
 export const LETTER_DEFINITIONS: LetterDefinition[] = [
   {
     code: 'F.07',
-    shortName: 'Pengantar BPJS / KIS PBI',
-    fullName: 'SURAT PENGANTAR BPJS/KIS PBI',
-    documentTitle: 'SURAT KETERANGAN',
+    shortName: 'Surat Pengantar PBI JKN',
+    fullName: 'SURAT PENGANTAR PBI JKN',
+    documentTitle: 'SURAT PENGANTAR PBI JKN',
     numberPrefix: 'B/045.2',
-    description: 'Pengantar kepesertaan PBI JKN / KIS ke Dinas Sosial P3A Kota Banjar.',
-    defaultKeperluan: 'Melengkapi Persyaratan Kepesertaan PBI JKN ke Dinas Sosial P3A Kota Banjar',
+    description:
+      'Pengantar permohonan usulan kepesertaan PBI JKN kepada Kepala Dinas Sosial P3A Kota Banjar.',
+    defaultKeperluan: 'Pengantar Permohonan Usulan Kepesertaan PBI JKN',
     defaultSignatoryId: 'LURAH',
     hasFamilyTable: true,
     fields: [
-      { key: 'nama', label: 'Nama Lengkap', type: 'text', required: true },
-      { key: 'nik', label: 'NIK', type: 'text', required: true, placeholder: '16 digit NIK' },
-      { key: 'ttl', label: 'Tempat / Tgl. Lahir', type: 'text', required: true, placeholder: 'Banjar, 15 Agustus 1990' },
-      { key: 'jenisKelamin', label: 'Jenis Kelamin', type: 'select', required: true, options: JENIS_KELAMIN_OPTIONS },
-      { key: 'statusPerkawinan', label: 'Status Perkawinan', type: 'select', required: true, options: STATUS_PERKAWINAN_OPTIONS },
-      { key: 'agama', label: 'Agama', type: 'select', required: true, options: AGAMA_OPTIONS, defaultValue: 'Islam' },
-      { key: 'pekerjaan', label: 'Pekerjaan', type: 'text', required: true },
-      { key: 'alamatDetail', label: 'Alamat Jalan / Dusun', type: 'text', required: false, placeholder: 'Contoh: Jl. Gotong Royong' },
-      { key: 'keperluan', label: 'Keperluan', type: 'text', required: true, defaultValue: 'Melengkapi Persyaratan Kepesertaan PBI JKN ke Dinas Sosial P3A Kota Banjar' },
+      { key: 'sifat', label: 'Sifat Surat', type: 'text', required: true, defaultValue: 'Penting' },
+      {
+        key: 'lampiran',
+        label: 'Lampiran',
+        type: 'text',
+        required: true,
+        defaultValue: '1 (satu) berkas',
+      },
+      {
+        key: 'perihal',
+        label: 'Perihal',
+        type: 'text',
+        required: true,
+        defaultValue: 'Pengantar Permohonan Usulan Kepesertaan PBI JKN',
+      },
     ],
   },
   {
@@ -261,7 +272,7 @@ export const LETTER_DEFINITIONS: LetterDefinition[] = [
     shortName: 'Domisili Penduduk',
     fullName: 'SURAT KETERANGAN DOMISILI PENDUDUK',
     documentTitle: 'SURAT KETERANGAN DOMISILI',
-    numberPrefix: 'B/470',
+    numberPrefix: 'B/045.2',
     description: 'Keterangan tempat tinggal warga penduduk Kelurahan Mekarsari.',
     defaultKeperluan: 'Melengkapi Persyaratan Administrasi',
     defaultSignatoryId: 'KASI_PEMERINTAHAN',
@@ -270,10 +281,14 @@ export const LETTER_DEFINITIONS: LetterDefinition[] = [
       { key: 'nik', label: 'NIK', type: 'text', required: true },
       { key: 'ttl', label: 'Tempat / Tgl. Lahir', type: 'text', required: true },
       { key: 'jenisKelamin', label: 'Jenis Kelamin', type: 'select', required: true, options: JENIS_KELAMIN_OPTIONS },
-      { key: 'statusPerkawinan', label: 'Status Perkawinan', type: 'select', required: true, options: STATUS_PERKAWINAN_OPTIONS },
       { key: 'agama', label: 'Agama', type: 'select', required: true, options: AGAMA_OPTIONS, defaultValue: 'Islam' },
+      { key: 'statusPerkawinan', label: 'Status Perkawinan', type: 'select', required: true, options: STATUS_PERKAWINAN_OPTIONS },
       { key: 'pekerjaan', label: 'Pekerjaan', type: 'text', required: true },
-      { key: 'alamatDetail', label: 'Alamat Jalan / Dusun', type: 'text', required: false },
+      { key: 'alamatAsal', label: 'Alamat Asal (Sesuai E-KTP)', type: 'text', required: false, placeholder: 'Dusun/Jl., RT/RW (kosongkan jika sama dengan domisili)' },
+      { key: 'desaAsal', label: 'Desa / Kelurahan Asal', type: 'text', required: false, placeholder: 'Mekarsari' },
+      { key: 'kecamatanAsal', label: 'Kecamatan Asal', type: 'text', required: false, placeholder: 'Banjar' },
+      { key: 'kotaAsal', label: 'Kota / Kab. Asal', type: 'text', required: false, placeholder: 'Kota Banjar' },
+      { key: 'alamatDetail', label: 'Alamat Jalan / Dusun Domisili', type: 'text', required: false },
       { key: 'keperluan', label: 'Keperluan', type: 'text', required: true, defaultValue: 'Melengkapi Persyaratan Administrasi' },
     ],
   },
@@ -518,7 +533,7 @@ export function getFullAddress(
 ): string {
   const parts: string[] = [];
   if (alamatDetail && alamatDetail.trim()) parts.push(alamatDetail.trim());
-  if (lingkungan && lingkungan.trim()) parts.push(`Lingk. ${lingkungan.trim()}`);
+  if (lingkungan && lingkungan.trim()) parts.push(`Lingkungan ${lingkungan.trim()}`);
   parts.push(`RT. ${rt.padStart(3, '0')} RW. ${rw.padStart(3, '0')}`);
   if (includeKelurahan) parts.push(KELURAHAN_INFO.wilayahSuffix);
   return parts.join(' ');
@@ -530,6 +545,63 @@ function normalizeWilayahTerms(text: string): string {
     .replace(/\bKel\.\s*/gi, 'Kelurahan ')
     .replace(/\s{2,}/g, ' ')
     .trim();
+}
+
+export function getF11AsalAlamatLines(
+  f: Record<string, string>,
+  lingkungan: string,
+  rt: string,
+  rw: string
+): { line1: string; line2: string } {
+  const dusun = f.alamatAsalDusun?.trim() || '';
+  const asalRt = f.alamatAsalRt?.trim() || '';
+  const asalRw = f.alamatAsalRw?.trim() || '';
+  const desa = f.desaAsal?.trim() || '';
+  const kec = f.kecamatanAsal?.trim() || '';
+  const kota = f.kotaAsal?.trim() || '';
+  const prov = f.provinsiAsal?.trim() || '';
+
+  const hasStructured = Boolean(dusun || asalRt || asalRw || desa || kec || kota || prov);
+  const hasLegacy = Boolean(f.alamatAsal?.trim());
+
+  if (!hasStructured && !hasLegacy) {
+    const dom = getFullAddress(f.alamatDetail, lingkungan, rt, rw, false);
+    return {
+      line1: dom,
+      line2: 'Desa/Kel. Mekarsari Kecamatan Banjar Kota Banjar Provinsi Jawa Barat',
+    };
+  }
+
+  let line1 = '';
+  if (dusun || asalRt || asalRw) {
+    const parts: string[] = [];
+    if (dusun) parts.push(dusun);
+    const rtRw: string[] = [];
+    if (asalRt) rtRw.push(`RT. ${asalRt.padStart(3, '0')}`);
+    if (asalRw) rtRw.push(`RW. ${asalRw.padStart(3, '0')}`);
+    if (rtRw.length > 0) parts.push(rtRw.join(' '));
+    line1 = parts.join(' ');
+  } else {
+    line1 = f.alamatAsal?.trim() || getFullAddress(f.alamatDetail, lingkungan, rt, rw, false);
+  }
+
+  const line2Parts: string[] = [];
+  line2Parts.push(`Desa/Kel. ${desa || 'Mekarsari'}`);
+  line2Parts.push(`Kecamatan ${kec || 'Banjar'}`);
+  const finalKota = kota || 'Kota Banjar';
+  if (/^(kota|kabupaten|kab\.)\s+/i.test(finalKota)) {
+    line2Parts.push(finalKota);
+  } else {
+    line2Parts.push(`Kota/Kab. ${finalKota}`);
+  }
+  if (prov) {
+    line2Parts.push(`Provinsi ${prov}`);
+  }
+
+  return {
+    line1,
+    line2: line2Parts.join(' '),
+  };
 }
 
 export function getF09AlmarhumAlamatLines(

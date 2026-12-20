@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { FileUp, Plus, Trash2, X } from 'lucide-react';
+import { Camera, Eye, FileUp, Plus, Trash2, X } from 'lucide-react';
 import {
   ATTACHMENT_LABELS,
   composePelaporAlamat,
   F13_SUBTYPES,
   findRtOfficial,
   findRwOfficial,
+  getFullAddress,
   getLingkunganForRw,
   getRtOptionsForRw,
   getRwOptionsForLingkungan,
@@ -18,9 +19,13 @@ import {
 } from '../constants/lantera';
 import { api } from '../lib/api';
 import { syncApplicationToFirestore } from '../lib/firebase';
+import { CameraCaptureModal } from './CameraCaptureModal';
+import { DocumentPreviewModal } from './DocumentPreviewModal';
+import { F11AlamatKtpFields } from './F11AlamatKtpFields';
 import { parseTtlValue, TtlFieldInput } from './TtlFieldInput';
 import type {
   AttachmentCategory,
+  AttachmentMeta,
   F13SubType,
   FamilyMemberRow,
   LetterApplication,
@@ -108,7 +113,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
   const [familyMembers, setFamilyMembers] = useState<FamilyMemberRow[]>(
     editingApp?.familyMembers && editingApp.familyMembers.length > 0
       ? editingApp.familyMembers
-      : [{ nama: '', ttl: '', shdk: 'Kepala Keluarga', ket: '' }]
+      : [{ nama: '', nik: '', ttl: '', alamat: '', shdk: '', ket: 'Baru / Tidak Aktif' }]
   );
 
   const [sameAsApplicant, setSameAsApplicant] = useState(() => {
@@ -120,6 +125,13 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     () => editingApp?.formData?.pelaporAlamatSama === 'true'
   );
   const [pendingFiles, setPendingFiles] = useState<Partial<Record<AttachmentCategory, File>>>({});
+  const [cameraTarget, setCameraTarget] = useState<AttachmentCategory | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<{
+    title: string;
+    fileName: string;
+    mimeType: string;
+    url: string;
+  } | null>(null);
   const [declarationAccepted, setDeclarationAccepted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -329,6 +341,41 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     setPendingFiles((prev) => ({ ...prev, [cat]: file }));
   };
 
+  const closePreview = () => {
+    setPreviewDoc((prev) => {
+      if (prev?.url) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+  };
+
+  const openPickedPreview = (cat: AttachmentCategory, file: File) => {
+    if (previewDoc?.url) URL.revokeObjectURL(previewDoc.url);
+    const url = URL.createObjectURL(file);
+    setPreviewDoc({
+      title: ATTACHMENT_LABELS[cat].label,
+      fileName: file.name,
+      mimeType: file.type,
+      url,
+    });
+  };
+
+  const openExistingPreview = async (cat: AttachmentCategory, att: AttachmentMeta) => {
+    if (!editingApp) return;
+    try {
+      const blob = await api.fetchAttachmentBlob(editingApp.id, att.id);
+      if (previewDoc?.url) URL.revokeObjectURL(previewDoc.url);
+      const url = URL.createObjectURL(blob);
+      setPreviewDoc({
+        title: ATTACHMENT_LABELS[cat].label,
+        fileName: att.originalName,
+        mimeType: att.mimeType,
+        url,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal membuka pratinjau dokumen.');
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -457,8 +504,8 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="w-full max-w-4xl bg-white border border-slate-200 rounded-xl flex flex-col max-h-[92vh]">
+    <div className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+      <div className="w-[96vw] max-w-6xl bg-white border border-slate-200 rounded-xl flex flex-col max-h-[94vh] shadow-xl">
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4 shrink-0">
           <div>
@@ -674,6 +721,27 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                     </div>
                   );
                 }
+                if (
+                  letterCode === 'F.11' &&
+                  (field.key === 'desaAsal' ||
+                    field.key === 'kecamatanAsal' ||
+                    field.key === 'kotaAsal' ||
+                    field.key === 'provinsiAsal')
+                ) {
+                  return null;
+                }
+                if (letterCode === 'F.11' && field.key === 'alamatAsal') {
+                  return (
+                    <F11AlamatKtpFields
+                      key="f11-alamat-asal"
+                      formData={formData}
+                      lingkungan={lingkungan}
+                      rt={rt}
+                      rw={rw}
+                      onPatch={(patch) => setFormData((prev) => ({ ...prev, ...patch }))}
+                    />
+                  );
+                }
                 if (letterCode === 'F.09' && field.key === 'jenazahAlamat') {
                   return (
                     <div
@@ -884,6 +952,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                     key={`${field.key}-${field.label}`}
                     className={
                       field.key === 'keperluan' ||
+                      field.key === 'perihal' ||
                       field.key === 'alamatUsaha' ||
                       field.key === 'dimakamkanDi' ||
                       field.key === 'jenazahPekerjaan' ||
@@ -946,16 +1015,16 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
             </div>
           </div>
 
-          {/* F.07 Family Members Table */}
+          {/* F.07 PBI JKN Proposal Table */}
           {currentDef.hasFamilyTable && (
             <div className="pt-4 border-t border-slate-200">
-              <div className="flex items-center justify-between mb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">
-                    Daftar Anggota Keluarga (Lampiran Tabel F.07)
+                    Daftar Warga Usulan PBI JKN (Tabel F.07)
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Cantumkan seluruh anggota keluarga sesuai Kartu Keluarga.
+                    Isi data warga yang diusulkan sesuai format surat: Nama Lengkap, NIK, Tempat/Tgl. Lahir, Alamat (RT/RW), dan Keterangan.
                   </p>
                 </div>
                 <button
@@ -963,69 +1032,94 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                   onClick={() =>
                     setFamilyMembers((prev) => [
                       ...prev,
-                      { nama: '', ttl: '', shdk: 'Anak', ket: '' },
+                      { nama: '', nik: '', ttl: '', alamat: '', shdk: '', ket: 'Baru / Tidak Aktif' },
                     ])
                   }
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 rounded-lg hover:bg-blue-100 whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  Tambah Anggota
+                  Tambah Warga
                 </button>
               </div>
               <div className="space-y-3">
                 {familyMembers.map((row, idx) => (
                   <div
                     key={idx}
-                    className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2"
+                    className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5"
                   >
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                      <input
-                        type="text"
-                        placeholder="Nama Lengkap"
-                        value={row.nama}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setFamilyMembers((prev) =>
-                            prev.map((m, i) => (i === idx ? { ...m, nama: val } : m))
-                          );
-                        }}
-                        className="sm:col-span-5 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
-                      />
-                      <input
-                        type="text"
-                        placeholder="SHDK (cth: Istri / Anak)"
-                        value={row.shdk}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setFamilyMembers((prev) =>
-                            prev.map((m, i) => (i === idx ? { ...m, shdk: val } : m))
-                          );
-                        }}
-                        className="sm:col-span-3 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Keterangan"
-                        value={row.ket}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setFamilyMembers((prev) =>
-                            prev.map((m, i) => (i === idx ? { ...m, ket: val } : m))
-                          );
-                        }}
-                        className="sm:col-span-3 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
-                      />
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-700">
+                        Usulan #{idx + 1}
+                      </span>
                       <button
                         type="button"
                         disabled={familyMembers.length === 1}
                         onClick={() =>
                           setFamilyMembers((prev) => prev.filter((_, i) => i !== idx))
                         }
-                        className="sm:col-span-1 p-1.5 text-slate-400 hover:text-red-600 disabled:opacity-30 flex justify-center"
-                        title="Hapus anggota"
+                        className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-red-600 disabled:opacity-30"
+                        title="Hapus baris"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Hapus
                       </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                      <div className="sm:col-span-5">
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Nama Lengkap *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Nama sesuai E-KTP / KK"
+                          value={row.nama}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setFamilyMembers((prev) =>
+                              prev.map((m, i) => (i === idx ? { ...m, nama: val } : m))
+                            );
+                          }}
+                          className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                      <div className="sm:col-span-4">
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          NIK *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="16 digit NIK"
+                          value={row.nik || ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setFamilyMembers((prev) =>
+                              prev.map((m, i) => (i === idx ? { ...m, nik: val } : m))
+                            );
+                          }}
+                          className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Keterangan *
+                        </label>
+                        <select
+                          value={row.ket || 'Baru / Tidak Aktif'}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setFamilyMembers((prev) =>
+                              prev.map((m, i) => (i === idx ? { ...m, ket: val } : m))
+                            );
+                          }}
+                          className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        >
+                          <option value="Baru / Tidak Aktif">Baru / Tidak Aktif</option>
+                          <option value="Baru">Baru</option>
+                          <option value="Tidak Aktif">Tidak Aktif</option>
+                        </select>
+                      </div>
                     </div>
                     <TtlFieldInput
                       compact
@@ -1036,6 +1130,26 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                         );
                       }}
                     />
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Alamat (RT/RW){' '}
+                        <span className="font-normal text-slate-400">
+                          (Kosongkan jika sama dengan Lingkungan {lingkungan} RT. {rt} RW. {rw})
+                        </span>
+                      </label>
+                      <input
+                        type="text"
+                        placeholder={`Lingkungan ${lingkungan}, RT. ${rt} RW. ${rw}`}
+                        value={row.alamat || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setFamilyMembers((prev) =>
+                            prev.map((m, i) => (i === idx ? { ...m, alamat: val } : m))
+                          );
+                        }}
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1046,40 +1160,88 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
           <div className="pt-4 border-t border-slate-200">
             <h3 className="text-sm font-bold text-slate-900 mb-1">Unggah Dokumen Lampiran</h3>
             <p className="text-xs text-slate-500 mb-3">
-              Seluruh lampiran akan digabung otomatis dengan surat siap cetak menjadi 1 file PDF saat
-              diarsipkan ke Google Drive.
+              Pilih file atau ambil foto langsung menggunakan kamera. Seluruh lampiran akan digabung
+              otomatis dengan surat siap cetak menjadi 1 file PDF saat diarsipkan ke Google Drive.
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               {ATTACHMENT_CATEGORIES.map((cat) => {
                 const info = ATTACHMENT_LABELS[cat];
                 const picked = pendingFiles[cat];
                 const existing = editingApp?.attachments.find((a) => a.category === cat);
+                const hasFile = Boolean(picked || existing);
                 return (
-                  <label
+                  <div
                     key={cat}
-                    className="flex items-start gap-3 p-3 border border-dashed border-slate-300 rounded-lg bg-slate-50 hover:bg-slate-100/70 cursor-pointer transition-colors"
+                    className={`p-3.5 border rounded-lg transition-colors flex flex-col justify-between gap-3 ${
+                      hasFile
+                        ? 'border-emerald-300 bg-emerald-50/40'
+                        : 'border-dashed border-slate-300 bg-slate-50'
+                    }`}
                   >
-                    <FileUp className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-semibold text-slate-900">
-                        {info.label}
-                        {info.required ? ' *' : ''}
-                      </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">
-                        {picked
-                          ? `Terpilih: ${picked.name}`
-                          : existing
-                          ? `Tersimpan: ${existing.originalName} (klik untuk ganti)`
-                          : info.hint}
+                    <div className="flex items-start gap-3">
+                      <FileUp
+                        className={`w-5 h-5 shrink-0 mt-0.5 ${
+                          hasFile ? 'text-emerald-700' : 'text-blue-700'
+                        }`}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-slate-900">
+                          {info.label}
+                          {info.required ? ' *' : ''}
+                        </div>
+                        <div className="text-[11px] text-slate-600 mt-0.5 leading-snug break-all">
+                          {picked
+                            ? `Terpilih: ${picked.name} (${Math.max(1, Math.round(picked.size / 1024))} KB)`
+                            : existing
+                            ? `Tersimpan: ${existing.originalName} (${Math.max(1, Math.round(existing.sizeBytes / 1024))} KB)`
+                            : info.hint}
+                        </div>
                       </div>
                     </div>
-                    <input
-                      type="file"
-                      accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-                      className="sr-only"
-                      onChange={(e) => handleFilePick(cat, e.target.files?.[0] || null)}
-                    />
-                  </label>
+                    <div className="flex flex-wrap items-center gap-2 pl-8">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 cursor-pointer">
+                        <FileUp className="w-3.5 h-3.5 text-blue-700" />
+                        {hasFile ? 'Ganti File' : 'Pilih File'}
+                        <input
+                          type="file"
+                          accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                          className="sr-only"
+                          onChange={(e) => {
+                            handleFilePick(cat, e.target.files?.[0] || null);
+                            e.currentTarget.value = '';
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setCameraTarget(cat)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        Kamera
+                      </button>
+                      {picked && (
+                        <button
+                          type="button"
+                          onClick={() => openPickedPreview(cat, picked)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Lihat Dokumen
+                        </button>
+                      )}
+                      {!picked && existing && (
+                        <button
+                          type="button"
+                          onClick={() => openExistingPreview(cat, existing)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Lihat Dokumen
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 );
               })}
             </div>
@@ -1172,6 +1334,24 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
           </div>
         </form>
       </div>
+
+      {cameraTarget && (
+        <CameraCaptureModal
+          title={ATTACHMENT_LABELS[cameraTarget].label}
+          onCapture={(file) => handleFilePick(cameraTarget, file)}
+          onClose={() => setCameraTarget(null)}
+        />
+      )}
+
+      {previewDoc && (
+        <DocumentPreviewModal
+          title={previewDoc.title}
+          fileName={previewDoc.fileName}
+          mimeType={previewDoc.mimeType}
+          sourceUrl={previewDoc.url}
+          onClose={closePreview}
+        />
+      )}
     </div>
   );
 };

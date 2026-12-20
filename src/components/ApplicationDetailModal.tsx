@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
+  Eye,
   FileText,
   HardDriveUpload,
   MessageCircle,
@@ -27,13 +28,19 @@ import {
 import { api } from '../lib/api';
 import { getGoogleDriveAccessToken, updateApplicationDriveLinkInFirestore } from '../lib/firebase';
 import { archiveMergedPdfToGoogleDrive } from '../lib/googleDrive';
-import { generateMergedArchivePdf, triggerPdfDownload } from '../lib/pdfGenerator';
+import {
+  generateMergedArchivePdf,
+  generateOfficialLetterPdfBytes,
+  triggerPdfDownload,
+} from '../lib/pdfGenerator';
 import type {
   ApplicationStatus,
+  AttachmentMeta,
   LetterApplication,
   SessionUser,
   SignatoryId,
 } from '../types/lantera';
+import { DocumentPreviewModal } from './DocumentPreviewModal';
 import { OfficialLetterPreview } from './OfficialLetterPreview';
 
 interface ApplicationDetailModalProps {
@@ -82,6 +89,12 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<{
+    title: string;
+    fileName: string;
+    mimeType: string;
+    url: string;
+  } | null>(null);
 
   const statusInfo = STATUS_LABELS[application.status];
   const signatoryInfo = SIGNATORIES[application.assignedSignatoryId] || SIGNATORIES.LURAH;
@@ -201,6 +214,30 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
     }
   };
 
+  const handleDownloadLetterPdf = async () => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const bytes = await generateOfficialLetterPdfBytes(application);
+      const safeName = application.applicantName
+        .replace(/[^a-zA-Z0-9_\- ]/g, '')
+        .trim()
+        .replace(/\s+/g, '_');
+      triggerPdfDownload(
+        bytes,
+        `SURAT_${application.letterCode}_${application.ticketNumber}_${safeName}.pdf`
+      );
+      setNotice({ type: 'ok', text: 'PDF surat berhasil diunduh.' });
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal membuat PDF surat.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDownloadMergedPdf = async () => {
     setBusy(true);
     setNotice(null);
@@ -268,6 +305,32 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
         text: err instanceof Error ? err.message : 'Gagal membuka lampiran.',
       });
     }
+  };
+
+  const handlePreviewAttachment = async (att: AttachmentMeta) => {
+    try {
+      const blob = await api.fetchAttachmentBlob(application.id, att.id);
+      if (previewDoc?.url) URL.revokeObjectURL(previewDoc.url);
+      const url = URL.createObjectURL(blob);
+      setPreviewDoc({
+        title: ATTACHMENT_LABELS[att.category]?.label || att.category,
+        fileName: att.originalName,
+        mimeType: att.mimeType,
+        url,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memuat pratinjau dokumen.',
+      });
+    }
+  };
+
+  const closePreviewDoc = () => {
+    setPreviewDoc((prev) => {
+      if (prev?.url) URL.revokeObjectURL(prev.url);
+      return null;
+    });
   };
 
   const handleDelete = async () => {
@@ -444,6 +507,15 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    disabled={busy}
+                    onClick={handleDownloadLetterPdf}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-blue-700 bg-blue-50 text-blue-800 hover:bg-blue-100 disabled:opacity-60"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download PDF
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => window.print()}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#0F2942] text-white hover:bg-[#173a5c]"
                   >
@@ -555,7 +627,7 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                     {[
                       ['Nama Pemohon', application.applicantName],
                       ['Sumber Pengajuan', application.source === 'FRONT_OFFICE' ? 'Front Office' : 'Mandiri (Warga)'],
-                      ['Wilayah', `Lingk. ${application.lingkungan} · RT ${application.rt} / RW ${application.rw}`],
+                      ['Wilayah', `Lingkungan ${application.lingkungan} · RT ${application.rt} / RW ${application.rw}`],
                       ['WhatsApp', application.applicantPhone],
                       ['Pejabat Penandatangan', `${signatoryInfo.label} (${signatoryInfo.name})`],
                       ['Waktu Pengajuan', formatDateTimeId(application.createdAt)],
@@ -591,14 +663,24 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                               {att.originalName} · {Math.round(att.sizeBytes / 1024)} KB
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenAttachment(att.id, att.originalName)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 rounded-md hover:bg-blue-100 whitespace-nowrap"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            Unduh
-                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handlePreviewAttachment(att)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 whitespace-nowrap"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              Lihat
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenAttachment(att.id, att.originalName)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 rounded-md hover:bg-blue-100 whitespace-nowrap"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              Unduh
+                            </button>
+                          </div>
                         </li>
                       ))}
                     </ul>
@@ -804,6 +886,16 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
           )}
         </div>
       </div>
+
+      {previewDoc && (
+        <DocumentPreviewModal
+          title={previewDoc.title}
+          fileName={previewDoc.fileName}
+          mimeType={previewDoc.mimeType}
+          sourceUrl={previewDoc.url}
+          onClose={closePreviewDoc}
+        />
+      )}
     </div>
   );
 };

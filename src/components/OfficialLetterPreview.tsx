@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  formatF09Text,
   formatIndonesianDate,
   formatRupiah,
   getF09AlmarhumAlamatLines,
@@ -107,79 +108,94 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
       application.rt,
       application.rw
     );
+    const f09AlmarhumLine1 = formatF09Text(almarhumAddr.line1 || '-');
+    const f09AlmarhumLine2 = formatF09Text(almarhumAddr.line2);
+    const f09PelaporLine1 = formatF09Text(pelaporAddr.line1 || '-');
+    const f09PelaporLine2 = pelaporAddr.line2 ? formatF09Text(pelaporAddr.line2) : '';
+    const f09TempatWafat = formatF09Text(f.tempatWafat) || '-';
+    const f09Dimakamkan = formatF09Text(f.dimakamkanDi) || '-';
+    // Pertahankan 10 spasi kosong nomor agenda di antara "/" pertama dan "/Kel.Mks/"
+    const f09Nomor = nomor.replace(/\/\s*Kel\.Mks\s*\//i, '/Kel.Mks/');
     return (
-      <div className="official-letter-sheet official-letter-sheet-f4 p-4 bg-white border border-slate-300 shadow-sm overflow-x-auto">
-        <div className="grid grid-cols-3 gap-0 min-w-[310mm] text-[8.5pt] leading-tight">
+      <div className="official-letter-sheet official-letter-sheet-f4 mx-auto max-w-[330mm] min-h-[215mm] p-[4mm] bg-white border border-slate-300 shadow-sm overflow-x-auto">
+        <div className="grid grid-cols-3 gap-0 min-w-[322mm] text-[12pt] leading-[1.18] text-black">
           {[0, 1, 2].map((col) => (
-            <div key={col} className="px-1">
-              <div className="text-center font-bold text-[9pt] mb-1">
+            <div key={col} className="px-[1.2mm]">
+              <div className="text-center font-bold text-[12pt] mb-[1.2mm] tracking-tight">
                 UNTUK YANG BERSANGKUTAN
               </div>
-              <div className="border border-black p-2.5 h-full flex flex-col justify-between">
+              <div className="border-[1.4pt] border-black px-[2.5mm] pt-[3mm] pb-[3.5mm] min-h-[199mm] flex flex-col justify-between">
                 <div>
-                  <div className="text-center font-bold text-[10pt] underline">
+                  <div className="text-center font-bold text-[12pt] underline leading-[1.15]">
                     KETERANGAN KEMATIAN
                   </div>
-                  <div className="text-center text-[8pt] mb-2">Nomor : {nomor}</div>
-                  <div className="mb-1.5">Yang bertanda tangan di bawah ini, menerangkan bahwa:</div>
-                  <table className="w-full text-[8pt]">
+                  <div className="text-center text-[12pt] mb-[4.5mm] whitespace-pre">
+                    Nomor: {f09Nomor}
+                  </div>
+                  <div className="mb-[4mm] whitespace-nowrap">
+                    Yang bertanda tangan di bawah ini, menerangkan bahwa:
+                  </div>
+                  <table className="w-full text-[12pt] leading-[1.18] border-collapse mb-[3mm]">
                     <tbody>
-                      <tr><td className="w-20">Nama</td><td className="w-2">:</td><td>{f.jenazahNama || '-'}</td></tr>
-                      <tr><td>NIK</td><td>:</td><td>{f.jenazahNik || '-'}</td></tr>
-                      <tr><td>TTL</td><td>:</td><td>{f.jenazahTtl || '-'}</td></tr>
-                      <tr><td>Jenis Kelamin</td><td>:</td><td>{f.jenazahJk || '-'}</td></tr>
-                      <tr><td>Agama</td><td>:</td><td>{f.jenazahAgama || '-'}</td></tr>
-                      <tr><td>Pekerjaan</td><td>:</td><td>{f.jenazahPekerjaan || '-'}</td></tr>
+                      <tr><td className="w-[26.5mm] align-top">Nama</td><td className="w-[3mm] align-top">:</td><td>{f.jenazahNama || '-'}</td></tr>
+                      <tr><td className="align-top">TTL</td><td className="align-top">:</td><td>{f.jenazahTtl || '-'}</td></tr>
+                      <tr><td className="align-top">Jenis Kelamin</td><td className="align-top">:</td><td>{f.jenazahJk || '-'}</td></tr>
+                      <tr><td className="align-top">Agama</td><td className="align-top">:</td><td>{f.jenazahAgama || '-'}</td></tr>
+                      <tr><td className="align-top">Pekerjaan</td><td className="align-top">:</td><td>{f.jenazahPekerjaan || '-'}</td></tr>
                       <tr>
                         <td className="align-top">Alamat</td>
                         <td className="align-top">:</td>
                         <td>
-                          <div>{almarhumAddr.line1}</div>
-                          <div>{almarhumAddr.line2}</div>
+                          <div>{f09AlmarhumLine1}</div>
+                          {f09AlmarhumLine2 && <div>{f09AlmarhumLine2}</div>}
                         </td>
                       </tr>
                     </tbody>
                   </table>
-                  <div className="font-bold mt-2 mb-1">Telah meninggal dunia pada :</div>
-                  <table className="w-full text-[8pt]">
+
+                  <div className="mb-[2.8mm]">Telah meninggal dunia pada :</div>
+                  <table className="w-full text-[12pt] leading-[1.18] border-collapse mb-[3mm]">
                     <tbody>
-                      <tr><td className="w-20">Hari/Tanggal</td><td className="w-2">:</td><td>{f.hariTanggalWafat || '-'}</td></tr>
-                      <tr><td>Waktu</td><td>:</td><td>Pukul {f.waktuWafat || '-'} WIB</td></tr>
-                      <tr><td>Di</td><td>:</td><td>{f.tempatWafat || '-'}</td></tr>
-                      <tr><td>Dikarenakan</td><td>:</td><td>{f.penyebabWafat || '-'}</td></tr>
-                      <tr><td>Dimakamkan</td><td>:</td><td>{f.dimakamkanDi || '-'}</td></tr>
+                      <tr><td className="w-[26.5mm] align-top">Hari/Tanggal</td><td className="w-[3mm] align-top">:</td><td>{f.hariTanggalWafat || '-'}</td></tr>
+                      <tr><td className="align-top">Waktu</td><td className="align-top">:</td><td>Pukul {f.waktuWafat || '-'} WIB</td></tr>
+                      <tr><td className="align-top">Di</td><td className="align-top">:</td><td>{f09TempatWafat}</td></tr>
+                      <tr><td className="align-top">Dikarenakan</td><td className="align-top">:</td><td>{f.penyebabWafat || '-'}</td></tr>
+                      <tr><td className="align-top">Dimakamkan</td><td className="align-top">:</td><td>{f09Dimakamkan}</td></tr>
                     </tbody>
                   </table>
-                  <div className="font-bold mt-2 mb-1">Surat keterangan ini dibuat atas pelapor :</div>
-                  <table className="w-full text-[8pt]">
+
+                  <div className="mb-[1mm]">Surat keterangan ini dibuat atas pelapor :</div>
+                  <table className="w-full text-[12pt] leading-[1.18] border-collapse">
                     <tbody>
-                      <tr><td className="w-20">Nama</td><td className="w-2">:</td><td>{f.pelaporNama || '-'}</td></tr>
-                      <tr><td>NIK</td><td>:</td><td>{f.pelaporNik || '-'}</td></tr>
-                      <tr><td>TTL</td><td>:</td><td>{f.pelaporTtl || '-'}</td></tr>
-                      <tr><td>Pekerjaan</td><td>:</td><td>{f.pelaporPekerjaan || '-'}</td></tr>
+                      <tr><td className="w-[26.5mm] align-top">Nama</td><td className="w-[3mm] align-top">:</td><td>{f.pelaporNama || '-'}</td></tr>
+                      <tr><td className="align-top">NIK</td><td className="align-top">:</td><td>{f.pelaporNik || '-'}</td></tr>
+                      <tr><td className="align-top">TTL</td><td className="align-top">:</td><td>{f.pelaporTtl || '-'}</td></tr>
+                      <tr><td className="align-top">Pekerjaan</td><td className="align-top">:</td><td>{f.pelaporPekerjaan || '-'}</td></tr>
                       <tr>
                         <td className="align-top">Alamat</td>
                         <td className="align-top">:</td>
                         <td>
-                          <div>{pelaporAddr.line1}</div>
-                          {pelaporAddr.line2 && <div>{pelaporAddr.line2}</div>}
+                          <div>{f09PelaporLine1}</div>
+                          {f09PelaporLine2 && <div>{f09PelaporLine2}</div>}
                         </td>
                       </tr>
                     </tbody>
                   </table>
-                  <div className="mt-2">
+
+                  <div className="mt-[3.8mm]">
                     Hubungan pelapor dengan yang mati : <strong>{f.hubunganPelapor || '-'}</strong>
                   </div>
-                  <div className="mt-1">Surat keterangan ini dibuat atas dasar yang sebenarnya.</div>
+                  <div>Surat keterangan ini dibuat atas dasar yang sebenarnya.</div>
                 </div>
-                <div className="mt-5 pl-16 text-[8pt] leading-snug">
-                  <div className="pl-4">Mekarsari, {formatIndonesianDate(application.createdAt)}</div>
+
+                <div className="mt-[4.5mm] pl-[13mm] text-[12pt] leading-[1.18]">
+                  <div className="pl-[8mm]">Mekarsari, {formatIndonesianDate(application.createdAt)}</div>
                   <div>{sig.jabatanLine1}</div>
-                  <div className="pl-4">{sig.jabatanLine2}</div>
-                  {sig.jabatanLine3 && <div className="pl-4">{sig.jabatanLine3}</div>}
-                  <div className="h-10" />
-                  <div className="pl-4 font-bold underline">{sig.name}</div>
-                  <div className="pl-4">{sig.nip}</div>
+                  <div className="pl-[8mm]">{sig.jabatanLine2}</div>
+                  {sig.jabatanLine3 && <div className="pl-[8mm]">{sig.jabatanLine3}</div>}
+                  <div className={sig.jabatanLine3 ? 'h-[12mm]' : 'h-[16mm]'} />
+                  <div className="pl-[8mm] font-bold underline whitespace-nowrap">{sig.name}</div>
+                  <div className="pl-[8mm] whitespace-nowrap">{sig.nip}</div>
                 </div>
               </div>
             </div>
@@ -203,7 +219,7 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
               nik: f.nik || application.applicantNik || '-',
               ttl: f.ttl || '-',
               alamat: '',
-              ket: 'Baru / Tidak Aktif',
+              ket: 'Baru',
             },
           ];
 
@@ -262,10 +278,10 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
             <tr className="bg-slate-50">
               <th className="border border-black px-1.5 py-1.5 text-center w-[9mm]">No</th>
               <th className="border border-black px-2 py-1.5 text-center w-[36mm]">Nama Lengkap</th>
-              <th className="border border-black px-1.5 py-1.5 text-center w-[35mm]">NIK</th>
+              <th className="border border-black px-1.5 py-1.5 text-center w-[36mm]">NIK</th>
               <th className="border border-black px-2 py-1.5 text-center w-[34mm]">Tempat/Tgl. Lahir</th>
               <th className="border border-black px-2 py-1.5 text-center w-[42mm]">Alamat (RT/RW)</th>
-              <th className="border border-black px-1.5 py-1.5 text-center w-[26mm]">Keterangan</th>
+              <th className="border border-black px-1.5 py-1.5 text-center w-[25mm]">Keterangan</th>
             </tr>
           </thead>
           <tbody>
@@ -299,7 +315,7 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
                     )}
                   </td>
                   <td className="border border-black px-1.5 py-1.5 text-center align-top break-words">
-                    {m.ket || 'Baru / Tidak Aktif'}
+                    {m.ket || 'Baru'}
                   </td>
                 </tr>
               );
@@ -342,15 +358,21 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
   }
 
   return (
-    <div className="official-letter-sheet mx-auto max-w-[210mm] min-h-[297mm] bg-white border border-slate-300 shadow-sm px-[20mm] py-[12mm] text-[12pt] leading-relaxed">
+    <div className="official-letter-sheet mx-auto max-w-[210mm] min-h-[297mm] bg-white border border-slate-300 shadow-sm px-[20mm] py-[12mm] text-[12pt] leading-[1.45]">
       <KopSurat />
 
-      <div className="text-center mb-6">
+      <div className="text-center mb-5">
         <div className="font-bold underline text-[12pt]">{def.documentTitle}</div>
         <div className="text-[12pt]">Nomor : {nomor}</div>
       </div>
 
-      <p className="mb-4 text-justify">
+      <p
+        className={
+          application.letterCode === 'F.11'
+            ? 'mb-4 text-justify indent-[12mm]'
+            : 'mb-4 text-justify'
+        }
+      >
         {application.letterCode === 'F.11' || application.letterCode === 'F.20'
           ? 'Yang bertanda tangan di bawah ini, Lurah Mekarsari Kecamatan Banjar Kota Banjar, menerangkan seseorang :'
           : application.letterCode === 'F.22'
@@ -362,7 +384,7 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
         const asal = getF11AsalAlamatLines(f, application.lingkungan, application.rt, application.rw);
         return (
           <>
-            <table className="w-full ml-6 mb-4 text-[12pt]">
+            <table className="w-full ml-[8mm] mb-4 text-[12pt] leading-[1.45]">
               <tbody>
                 <DataRow label="Nama" value={f.nama || application.applicantName} />
                 <DataRow label="Tempat/Tgl. Lahir" value={f.ttl} />
@@ -390,15 +412,17 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
                 />
               </tbody>
             </table>
-            <p className="mb-3 text-justify indent-8">
+            <p className="mb-3.5 text-justify indent-[12mm]">
               Bahwa orang tersebut menurut keterangan dari Ketua RT/RW setempat, benar saat ini
               tinggal/berdomisili di {fullAddr} {KELURAHAN_INFO.wilayahSuffix}.
             </p>
-            <p className="mb-1 indent-8">Surat keterangan ini akan dipergunakan untuk keperluan :</p>
-            <div className="text-center font-bold my-2">
+            <p className="mb-2 indent-[12mm]">
+              Surat keterangan ini akan dipergunakan untuk keperluan :
+            </p>
+            <div className="text-center font-bold my-2.5 leading-[1.45]">
               &ldquo; {f.keperluan || def.defaultKeperluan} &rdquo;
             </div>
-            <p className="text-justify indent-8">
+            <p className="text-justify indent-[12mm]">
               Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan
               sebagaimana mestinya.
             </p>

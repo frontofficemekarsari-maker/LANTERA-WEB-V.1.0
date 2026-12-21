@@ -35,21 +35,34 @@
   font-family: Arial, Helvetica, sans-serif !important;
 }
 
+/* Khusus F.09 (Surat Keterangan Kematian): Times New Roman 12pt sesuai lampiran */
+.official-letter-sheet-f4,
+.official-letter-sheet-f4 * {
+  font-family: "Times New Roman", Times, Georgia, serif !important;
+}
+
 .official-letter-sheet p {
   text-align: justify;
 }
 
 @media print {
   @page {
-    size: auto;
-    margin: 12mm;
+    size: 210mm 297mm;
+    margin: 0;
   }
   @page f4-landscape {
     size: 330mm 215mm;
-    margin: 8mm;
+    margin: 0;
   }
+  html,
   body {
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
     background: #ffffff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
   .no-print {
     display: none !important;
@@ -57,15 +70,38 @@
   .print-only {
     display: block !important;
   }
+  .print-modal-root {
+    position: static !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+  .print-modal-card {
+    max-width: 100% !important;
+    max-height: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+  .print-modal-card > div {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
   .official-letter-sheet {
     box-shadow: none !important;
     border: none !important;
     margin: 0 !important;
-    padding: 0 !important;
-    width: 100% !important;
-    max-width: 100% !important;
+    width: 210mm !important;
+    max-width: 210mm !important;
+    min-height: 0 !important;
+    background: #ffffff !important;
   }
   .official-letter-sheet-f4 {
     page: f4-landscape;
+    width: 330mm !important;
+    max-width: 330mm !important;
+    height: 215mm !important;
   }
 }

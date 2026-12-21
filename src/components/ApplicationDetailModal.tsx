@@ -14,10 +14,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
-  ATTACHMENT_LABELS,
   buildStatusWhatsAppMessage,
   buildWhatsAppLink,
   formatDateTimeId,
+  getAttachmentInfo,
   ROLE_LABELS,
   RT_DECLARATION_TEXT,
   RW_DECLARATION_TEXT,
@@ -214,6 +214,31 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
     }
   };
 
+  const handlePrintLetter = () => {
+    setNotice(null);
+    let isFramed = false;
+    try {
+      isFramed = window.self !== window.top;
+    } catch {
+      isFramed = true;
+    }
+    try {
+      window.focus();
+      window.print();
+      if (isFramed) {
+        setNotice({
+          type: 'ok',
+          text: 'Jika jendela pilihan printer tidak muncul di tampilan pratinjau ini, buka aplikasi di tab browser penuh (URL aplikasi) lalu klik Cetak Surat, atau gunakan tombol Download PDF.',
+        });
+      }
+    } catch {
+      setNotice({
+        type: 'err',
+        text: 'Browser membatasi cetak langsung di tampilan pratinjau ini. Silakan buka aplikasi di tab browser penuh atau gunakan tombol Download PDF.',
+      });
+    }
+  };
+
   const handleDownloadLetterPdf = async () => {
     setBusy(true);
     setNotice(null);
@@ -313,7 +338,7 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
       if (previewDoc?.url) URL.revokeObjectURL(previewDoc.url);
       const url = URL.createObjectURL(blob);
       setPreviewDoc({
-        title: ATTACHMENT_LABELS[att.category]?.label || att.category,
+        title: getAttachmentInfo(att.category, application.letterCode)?.label || att.category,
         fileName: att.originalName,
         mimeType: att.mimeType,
         url,
@@ -349,8 +374,8 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
   const waHref = buildWhatsAppLink(application.applicantPhone, waMessage);
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-2 sm:p-6 overflow-y-auto">
-      <div className="w-full max-w-5xl bg-white border border-slate-200 rounded-xl flex flex-col max-h-[94vh]">
+    <div className="print-modal-root fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-2 sm:p-6 overflow-y-auto">
+      <div className="print-modal-card w-full max-w-5xl bg-white border border-slate-200 rounded-xl flex flex-col max-h-[94vh]">
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-4 shrink-0 no-print">
           <div className="min-w-0">
@@ -516,8 +541,9 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => window.print()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#0F2942] text-white hover:bg-[#173a5c]"
+                    disabled={busy}
+                    onClick={handlePrintLetter}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#0F2942] text-white hover:bg-[#173a5c] disabled:opacity-60"
                   >
                     <Printer className="w-3.5 h-3.5" />
                     Cetak Surat
@@ -657,7 +683,7 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                         >
                           <div className="min-w-0">
                             <div className="font-semibold text-slate-900 truncate">
-                              {ATTACHMENT_LABELS[att.category]?.label || att.category}
+                              {getAttachmentInfo(att.category, application.letterCode)?.label || att.category}
                             </div>
                             <div className="text-[11px] text-slate-500 truncate">
                               {att.originalName} · {Math.round(att.sizeBytes / 1024)} KB

@@ -231,7 +231,7 @@ export const api = {
     ),
 
   getWilayahVillages: (districtCode: string) =>
-    apiFetch<{ data: { code: string; name: string }[] }>(
+    apiFetch<{ data: { code: string; name: string; postalCode?: string }[] }>(
       `/api/wilayah/villages/${encodeURIComponent(districtCode)}`
     ),
 };

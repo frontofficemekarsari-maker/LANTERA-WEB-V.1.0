@@ -189,6 +189,29 @@ export const ATTACHMENT_LABELS: Record<AttachmentCategory, { label: string; requ
   },
 };
 
+export function getAttachmentInfo(
+  category: AttachmentCategory,
+  letterCode?: LetterCode
+): { label: string; required: boolean; hint: string } {
+  if (letterCode === 'F.09') {
+    if (category === 'E_KTP') {
+      return {
+        label: 'Scan / Foto E-KTP Pelapor',
+        required: true,
+        hint: 'PDF, JPG, atau PNG (maks. 5 MB). Pastikan NIK Pelapor terbaca jelas.',
+      };
+    }
+    if (category === 'KARTU_KELUARGA') {
+      return {
+        label: 'Scan / Foto E-KTP Almarhum/Almarhumah',
+        required: true,
+        hint: 'PDF, JPG, atau PNG (maks. 5 MB). Pastikan NIK Almarhum/Almarhumah terbaca jelas.',
+      };
+    }
+  }
+  return ATTACHMENT_LABELS[category];
+}
+
 export const F13_SUBTYPES: { value: F13SubType; label: string; prefix: string }[] = [
   { value: 'PT', label: 'Perseroan Terbatas (PT)', prefix: 'B/045.2' },
   { value: 'CV', label: 'Commanditaire Vennootschap (CV)', prefix: 'B/045.2' },
@@ -560,15 +583,16 @@ export function getF11AsalAlamatLines(
   const kec = f.kecamatanAsal?.trim() || '';
   const kota = f.kotaAsal?.trim() || '';
   const prov = f.provinsiAsal?.trim() || '';
+  const kodePos = f.kodePosAsal?.trim() || '';
 
-  const hasStructured = Boolean(dusun || asalRt || asalRw || desa || kec || kota || prov);
+  const hasStructured = Boolean(dusun || asalRt || asalRw || desa || kec || kota || prov || kodePos);
   const hasLegacy = Boolean(f.alamatAsal?.trim());
 
   if (!hasStructured && !hasLegacy) {
     const dom = getFullAddress(f.alamatDetail, lingkungan, rt, rw, false);
     return {
       line1: dom,
-      line2: 'Desa/Kel. Mekarsari Kecamatan Banjar Kota Banjar Provinsi Jawa Barat',
+      line2: 'Desa/Kel. Mekarsari Kecamatan Banjar Kota Banjar Provinsi Jawa Barat, 46321',
     };
   }
 
@@ -597,11 +621,30 @@ export function getF11AsalAlamatLines(
   if (prov) {
     line2Parts.push(`Provinsi ${prov}`);
   }
+  const baseLine2 = line2Parts.join(' ');
+  const line2 = kodePos ? `${baseLine2}, ${kodePos}` : baseLine2;
 
   return {
     line1,
-    line2: line2Parts.join(' '),
+    line2,
   };
+}
+
+/** Khusus format output F.09 (Surat Keterangan Kematian): singkat Lingkungan/Kelurahan/Kecamatan & RT/RW 2 digit (01, 02, 10) */
+export function formatF09Text(value: string | undefined): string {
+  if (!value) return '';
+  return value
+    .replace(/\bLingkungan\b\.?/gi, 'Lingk.')
+    .replace(/\bKelurahan\b\.?/gi, 'Kel.')
+    .replace(/\bKecamatan\b\.?/gi, 'Kec.')
+    .replace(/\b(RT\.?)\s*0*(\d+)\s*\/\s*0*(\d+)\b/gi, (_m, label: string, rt: string, rw: string) => {
+      return `${label.toUpperCase()} ${String(parseInt(rt, 10)).padStart(2, '0')}/${String(parseInt(rw, 10)).padStart(2, '0')}`;
+    })
+    .replace(/\b(RT|RW)(\.?)\s*0*(\d+)\b/gi, (_m, label: string, dot: string, digits: string) => {
+      return `${label.toUpperCase()}${dot} ${String(parseInt(digits, 10)).padStart(2, '0')}`;
+    })
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 export function getF09AlmarhumAlamatLines(
@@ -738,7 +781,7 @@ export function composePelaporAlamat(parts: {
 
 export function getLetterNumber(
   letterCode: LetterCode,
-  sequenceNumber: string,
+  _sequenceNumber: string,
   createdAt: string,
   f13SubType?: F13SubType
 ): string {
@@ -749,7 +792,8 @@ export function getLetterNumber(
     if (found) prefix = found.prefix;
   }
   const year = new Date(createdAt).getFullYear() || new Date().getFullYear();
-  return `${prefix} / ${sequenceNumber} / Kel.Mks / ${year}`;
+  const blankAgenda = '\u00A0'.repeat(10);
+  return `${prefix} /${blankAgenda}/ Kel.Mks / ${year}`;
 }
 
 export function numberToIndonesianWords(num: number): string {

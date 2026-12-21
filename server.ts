@@ -515,6 +515,72 @@ app.get('/api/wilayah/districts/:code', requireAuth, async (req, res) => {
   }
 });
 
+const KODEPOS_CACHE_FILE = path.resolve(STORAGE_DIR, 'kodepos-cache.json');
+let postalCodeMap: Map<string, string> | null = null;
+let postalCodeLoadPromise: Promise<Map<string, string>> | null = null;
+
+async function loadPostalCodeMap(): Promise<Map<string, string>> {
+  if (postalCodeMap && postalCodeMap.size > 0) return postalCodeMap;
+  if (postalCodeLoadPromise) return postalCodeLoadPromise;
+
+  postalCodeLoadPromise = (async () => {
+    // 1. Coba baca cache lokal di storage/kodepos-cache.json
+    try {
+      if (fs.existsSync(KODEPOS_CACHE_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(KODEPOS_CACHE_FILE, 'utf-8')) as Record<
+          string,
+          string
+        >;
+        const map = new Map<string, string>(Object.entries(parsed));
+        if (map.size > 1000) {
+          postalCodeMap = map;
+          return map;
+        }
+      }
+    } catch {
+      // ignore corrupted cache and refetch
+    }
+
+    // 2. Unduh mapping kodepos resmi (Keputusan Mendagri 300.2.2-2138 Tahun 2025)
+    try {
+      const upstream = await fetch(
+        'https://raw.githubusercontent.com/cahyadsn/wilayah_kodepos/main/db/wilayah_kodepos.sql',
+        { signal: AbortSignal.timeout(12000) }
+      );
+      if (!upstream.ok) {
+        throw new Error(`Kodepos upstream status ${upstream.status}`);
+      }
+      const sqlText = await upstream.text();
+      const map = new Map<string, string>();
+      const regex = /'(\d{2}\.\d{2}\.\d{2}\.\d{4})'\s*,\s*'(\d{5})'/g;
+      let match: RegExpExecArray | null;
+      while ((match = regex.exec(sqlText)) !== null) {
+        map.set(match[1], match[2]);
+      }
+      if (map.size > 1000) {
+        postalCodeMap = map;
+        try {
+          fs.writeFileSync(
+            KODEPOS_CACHE_FILE,
+            JSON.stringify(Object.fromEntries(map)),
+            'utf-8'
+          );
+        } catch {
+          // ignore disk cache write errors
+        }
+        return map;
+      }
+    } catch {
+      // return empty map gracefully if unavailable
+    } finally {
+      postalCodeLoadPromise = null;
+    }
+    return new Map<string, string>();
+  })();
+
+  return postalCodeLoadPromise;
+}
+
 app.get('/api/wilayah/villages/:code', requireAuth, async (req, res) => {
   const code = String(req.params.code || '').trim();
   if (!/^\d{2}\.\d{2}\.\d{2}$/.test(code)) {
@@ -522,10 +588,17 @@ app.get('/api/wilayah/villages/:code', requireAuth, async (req, res) => {
     return;
   }
   try {
-    const data = await fetchWilayahData(
-      `villages:${code}`,
-      `https://wilayah.id/api/villages/${code}.json`
-    );
+    const [villages, kpMap] = await Promise.all([
+      fetchWilayahData(
+        `villages:${code}`,
+        `https://wilayah.id/api/villages/${code}.json`
+      ),
+      loadPostalCodeMap(),
+    ]);
+    const data = villages.map((v) => ({
+      ...v,
+      postalCode: kpMap.get(v.code) || '',
+    }));
     res.json({ data });
   } catch {
     res.status(502).json({ error: 'Gagal memuat daftar desa/kelurahan.' });

@@ -5,26 +5,13 @@ import { api } from '../lib/api';
 interface WilayahOption {
   code: string;
   name: string;
+  postalCode?: string;
 }
 
 interface F11AlamatKtpFieldsProps {
   formData: Record<string, string>;
-  lingkungan: string;
-  rt: string;
-  rw: string;
   onPatch: (patch: Record<string, string>) => void;
 }
-
-const DEFAULT_MEKARSARI = {
-  provinsiAsalCode: '32',
-  provinsiAsal: 'Jawa Barat',
-  kotaAsalCode: '32.79',
-  kotaAsal: 'Kota Banjar',
-  kecamatanAsalCode: '32.79.01',
-  kecamatanAsal: 'Banjar',
-  desaAsalCode: '32.79.01.1002',
-  desaAsal: 'Mekarsari',
-};
 
 function composeLine1(dusun: string, rtVal: string, rwVal: string): string {
   const parts: string[] = [];
@@ -48,9 +35,6 @@ function matchByName(options: WilayahOption[], targetName?: string): WilayahOpti
 
 export const F11AlamatKtpFields: React.FC<F11AlamatKtpFieldsProps> = ({
   formData,
-  lingkungan,
-  rt,
-  rw,
   onPatch,
 }) => {
   const [provinces, setProvinces] = useState<WilayahOption[]>([]);
@@ -204,15 +188,27 @@ export const F11AlamatKtpFields: React.FC<F11AlamatKtpFieldsProps> = ({
     };
   }, [distCode]);
 
-  // Auto-resolve code from legacy text desaAsal
+  // Auto-resolve code from legacy text desaAsal (and backfill kodePosAsal if empty)
   useEffect(() => {
-    if (!villCode && formData.desaAsal && villages.length > 0) {
+    if (villages.length === 0) return;
+    if (!villCode && formData.desaAsal) {
       const match = matchByName(villages, formData.desaAsal);
       if (match) {
-        onPatch({ desaAsalCode: match.code, desaAsal: match.name });
+        onPatch({
+          desaAsalCode: match.code,
+          desaAsal: match.name,
+          kodePosAsal: formData.kodePosAsal?.trim() || match.postalCode || '',
+        });
+      }
+      return;
+    }
+    if (villCode && !formData.kodePosAsal?.trim()) {
+      const current = villages.find((v) => v.code === villCode);
+      if (current?.postalCode) {
+        onPatch({ kodePosAsal: current.postalCode });
       }
     }
-  }, [villages, villCode, formData.desaAsal]);
+  }, [villages, villCode, formData.desaAsal, formData.kodePosAsal]);
 
   const handleDusunRtRw = (key: 'alamatAsalDusun' | 'alamatAsalRt' | 'alamatAsalRw', value: string) => {
     const nextDusun = key === 'alamatAsalDusun' ? value : formData.alamatAsalDusun || '';
@@ -224,44 +220,23 @@ export const F11AlamatKtpFields: React.FC<F11AlamatKtpFieldsProps> = ({
     });
   };
 
-  const handleCopyDomisili = () => {
-    const detail = formData.alamatDetail?.trim();
-    const dusunVal = detail ? `${detail} Lingkungan ${lingkungan}` : `Lingkungan ${lingkungan}`;
-    onPatch({
-      alamatAsalDusun: dusunVal,
-      alamatAsalRt: rt,
-      alamatAsalRw: rw,
-      alamatAsal: composeLine1(dusunVal, rt, rw),
-      ...DEFAULT_MEKARSARI,
-    });
-  };
-
   return (
     <div className="sm:col-span-2 p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs font-semibold text-slate-800">
-          Alamat Asal (Sesuai E-KTP){' '}
-          <span className="font-normal text-slate-500">
-            (Opsional — kosongkan jika sama dengan domisili)
-          </span>
+          Alamat Asal (Sesuai E-KTP) *
         </span>
-        <button
-          type="button"
-          onClick={handleCopyDomisili}
-          className="text-xs font-semibold text-blue-700 hover:text-blue-900 underline"
-        >
-          Salin dari alamat domisili
-        </button>
       </div>
 
       {/* Baris 1: Dusun / Lingkungan, RT, RW */}
       <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
         <div className="sm:col-span-4">
           <label className="block text-xs font-semibold text-slate-700 mb-1">
-            Dusun / Lingkungan
+            Dusun / Lingkungan *
           </label>
           <input
             type="text"
+            required
             value={formData.alamatAsalDusun || ''}
             placeholder="Contoh: Sukarame / Jl. Tentara Pelajar"
             onChange={(e) => handleDusunRtRw('alamatAsalDusun', e.target.value)}
@@ -269,9 +244,10 @@ export const F11AlamatKtpFields: React.FC<F11AlamatKtpFieldsProps> = ({
           />
         </div>
         <div className="sm:col-span-1">
-          <label className="block text-xs font-semibold text-slate-700 mb-1">RT</label>
+          <label className="block text-xs font-semibold text-slate-700 mb-1">RT *</label>
           <input
             type="text"
+            required
             inputMode="numeric"
             maxLength={3}
             value={formData.alamatAsalRt || ''}
@@ -283,9 +259,10 @@ export const F11AlamatKtpFields: React.FC<F11AlamatKtpFieldsProps> = ({
           />
         </div>
         <div className="sm:col-span-1">
-          <label className="block text-xs font-semibold text-slate-700 mb-1">RW</label>
+          <label className="block text-xs font-semibold text-slate-700 mb-1">RW *</label>
           <input
             type="text"
+            required
             inputMode="numeric"
             maxLength={3}
             value={formData.alamatAsalRw || ''}
@@ -298,67 +275,87 @@ export const F11AlamatKtpFields: React.FC<F11AlamatKtpFieldsProps> = ({
         </div>
       </div>
 
-      {/* Baris 2: Provinsi, Kabupaten/Kota, Kecamatan, Desa/Kelurahan */}
+      {/* Baris 2: Provinsi, Kabupaten/Kota, Kecamatan, Desa/Kelurahan, Kode Pos */}
       {offlineMode ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Provinsi</label>
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+          <div className="sm:col-span-6">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Provinsi *</label>
             <input
               type="text"
+              required
               value={formData.provinsiAsal || ''}
               placeholder="Contoh: Jawa Barat"
               onChange={(e) => onPatch({ provinsiAsal: e.target.value, provinsiAsalCode: '' })}
               className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
-          <div>
+          <div className="sm:col-span-6">
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Kabupaten / Kota
+              Kabupaten / Kota *
             </label>
             <input
               type="text"
+              required
               value={formData.kotaAsal || ''}
               placeholder="Contoh: Kota Banjar"
               onChange={(e) => onPatch({ kotaAsal: e.target.value, kotaAsalCode: '' })}
               className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Kecamatan</label>
+          <div className="sm:col-span-4">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Kecamatan *</label>
             <input
               type="text"
+              required
               value={formData.kecamatanAsal || ''}
               placeholder="Contoh: Banjar"
               onChange={(e) => onPatch({ kecamatanAsal: e.target.value, kecamatanAsalCode: '' })}
               className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
-          <div>
+          <div className="sm:col-span-5">
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Desa / Kelurahan
+              Desa / Kelurahan *
             </label>
             <input
               type="text"
+              required
               value={formData.desaAsal || ''}
               placeholder="Contoh: Mekarsari"
               onChange={(e) => onPatch({ desaAsal: e.target.value, desaAsalCode: '' })}
               className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
-          <p className="sm:col-span-2 text-[11px] text-amber-700">
+          <div className="sm:col-span-3">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Kode Pos *</label>
+            <input
+              type="text"
+              required
+              inputMode="numeric"
+              maxLength={5}
+              value={formData.kodePosAsal || ''}
+              placeholder="46321"
+              onChange={(e) =>
+                onPatch({ kodePosAsal: e.target.value.replace(/[^\d]/g, '').slice(0, 5) })
+              }
+              className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+          <p className="sm:col-span-12 text-[11px] text-amber-700">
             Daftar wilayah otomatis sedang tidak dapat diakses. Anda tetap dapat mengetik nama
-            wilayah secara manual.
+            wilayah dan kode pos secara manual.
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
           {/* Provinsi */}
-          <div>
+          <div className="sm:col-span-6">
             <label className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1">
-              <span>Provinsi</span>
+              <span>Provinsi *</span>
               {loadingProv && <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />}
             </label>
             <select
+              required
               value={provCode}
               disabled={loadingProv}
               onChange={(e) => {
@@ -373,6 +370,7 @@ export const F11AlamatKtpFields: React.FC<F11AlamatKtpFieldsProps> = ({
                   kecamatanAsal: '',
                   desaAsalCode: '',
                   desaAsal: '',
+                  kodePosAsal: '',
                 });
               }}
               className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-slate-100"
@@ -387,12 +385,13 @@ export const F11AlamatKtpFields: React.FC<F11AlamatKtpFieldsProps> = ({
           </div>
 
           {/* Kabupaten / Kota */}
-          <div>
+          <div className="sm:col-span-6">
             <label className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1">
-              <span>Kabupaten / Kota</span>
+              <span>Kabupaten / Kota *</span>
               {loadingReg && <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />}
             </label>
             <select
+              required
               value={regCode}
               disabled={!provCode || loadingReg}
               onChange={(e) => {
@@ -405,6 +404,7 @@ export const F11AlamatKtpFields: React.FC<F11AlamatKtpFieldsProps> = ({
                   kecamatanAsal: '',
                   desaAsalCode: '',
                   desaAsal: '',
+                  kodePosAsal: '',
                 });
               }}
               className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-slate-100 disabled:text-slate-400"
@@ -421,12 +421,13 @@ export const F11AlamatKtpFields: React.FC<F11AlamatKtpFieldsProps> = ({
           </div>
 
           {/* Kecamatan */}
-          <div>
+          <div className="sm:col-span-4">
             <label className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1">
-              <span>Kecamatan</span>
+              <span>Kecamatan *</span>
               {loadingDist && <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />}
             </label>
             <select
+              required
               value={distCode}
               disabled={!regCode || loadingDist}
               onChange={(e) => {
@@ -437,6 +438,7 @@ export const F11AlamatKtpFields: React.FC<F11AlamatKtpFieldsProps> = ({
                   kecamatanAsal: selected?.name || '',
                   desaAsalCode: '',
                   desaAsal: '',
+                  kodePosAsal: '',
                 });
               }}
               className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-slate-100 disabled:text-slate-400"
@@ -453,12 +455,13 @@ export const F11AlamatKtpFields: React.FC<F11AlamatKtpFieldsProps> = ({
           </div>
 
           {/* Desa / Kelurahan */}
-          <div>
+          <div className="sm:col-span-5">
             <label className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1">
-              <span>Desa / Kelurahan</span>
+              <span>Desa / Kelurahan *</span>
               {loadingVill && <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />}
             </label>
             <select
+              required
               value={villCode}
               disabled={!distCode || loadingVill}
               onChange={(e) => {
@@ -467,6 +470,7 @@ export const F11AlamatKtpFields: React.FC<F11AlamatKtpFieldsProps> = ({
                 onPatch({
                   desaAsalCode: code,
                   desaAsal: selected?.name || '',
+                  kodePosAsal: selected?.postalCode || '',
                 });
               }}
               className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-slate-100 disabled:text-slate-400"
@@ -480,6 +484,25 @@ export const F11AlamatKtpFields: React.FC<F11AlamatKtpFieldsProps> = ({
                 </option>
               ))}
             </select>
+          </div>
+
+          {/* Kode Pos (otomatis terisi saat memilih Desa / Kelurahan) */}
+          <div className="sm:col-span-3">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Kode Pos *
+            </label>
+            <input
+              type="text"
+              required
+              inputMode="numeric"
+              maxLength={5}
+              value={formData.kodePosAsal || ''}
+              placeholder={villCode ? 'Isi kode pos' : 'Otomatis'}
+              onChange={(e) =>
+                onPatch({ kodePosAsal: e.target.value.replace(/[^\d]/g, '').slice(0, 5) })
+              }
+              className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
           </div>
         </div>
       )}

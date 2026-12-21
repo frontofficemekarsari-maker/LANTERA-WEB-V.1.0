@@ -1,11 +1,11 @@
-import React, { useMemo, useState } from 'react';
-import { Camera, Eye, FileUp, Plus, Trash2, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Camera, ClipboardPaste, Eye, FileUp, Plus, Trash2, X } from 'lucide-react';
 import {
-  ATTACHMENT_LABELS,
   composePelaporAlamat,
   F13_SUBTYPES,
   findRtOfficial,
   findRwOfficial,
+  getAttachmentInfo,
   getFullAddress,
   getLingkunganForRw,
   getRtOptionsForRw,
@@ -21,6 +21,7 @@ import { api } from '../lib/api';
 import { syncApplicationToFirestore } from '../lib/firebase';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { DocumentPreviewModal } from './DocumentPreviewModal';
+import { DayDateFieldInput, parseDayDateValue } from './DayDateFieldInput';
 import { F11AlamatKtpFields } from './F11AlamatKtpFields';
 import { parseTtlValue, TtlFieldInput } from './TtlFieldInput';
 import type {
@@ -73,7 +74,11 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
   const [applicantName, setApplicantName] = useState(
     editingApp?.applicantName || (user.role === 'WARGA' ? user.displayName : '')
   );
-  const [applicantNik, setApplicantNik] = useState(editingApp?.applicantNik || '');
+  const [applicantNik, setApplicantNik] = useState(
+    editingApp?.applicantNik ||
+      editingApp?.formData?.nik ||
+      (editingApp?.letterCode === 'F.07' ? editingApp.familyMembers?.[0]?.nik || '' : '')
+  );
   const [applicantPhone, setApplicantPhone] = useState(editingApp?.applicantPhone || user.phone || '');
   const initialLingkungan =
     editingApp?.lingkungan && LINGKUNGAN_OPTIONS.includes(editingApp.lingkungan)
@@ -101,31 +106,63 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
   );
 
   const [formData, setFormData] = useState<Record<string, string>>(() => {
-    if (editingApp) return { ...editingApp.formData };
+    if (editingApp) {
+      if (editingApp.letterCode === 'F.07') {
+        const firstMember = editingApp.familyMembers?.[0];
+        return {
+          ...editingApp.formData,
+          ttl: editingApp.formData?.ttl || firstMember?.ttl || '',
+          ket:
+            editingApp.formData?.ket === 'Tidak Aktif' || firstMember?.ket === 'Tidak Aktif'
+              ? 'Tidak Aktif'
+              : 'Baru',
+        };
+      }
+      return { ...editingApp.formData };
+    }
     const def = LETTER_MAP['F.07'];
-    const initial: Record<string, string> = {};
+    const initial: Record<string, string> = { ket: 'Baru' };
     for (const f of def.fields) {
       if (f.defaultValue) initial[f.key] = f.defaultValue;
     }
     return initial;
   });
 
-  const [familyMembers, setFamilyMembers] = useState<FamilyMemberRow[]>(
-    editingApp?.familyMembers && editingApp.familyMembers.length > 0
-      ? editingApp.familyMembers
-      : [{ nama: '', nik: '', ttl: '', alamat: '', shdk: '', ket: 'Baru / Tidak Aktif' }]
-  );
+  const [familyMembers, setFamilyMembers] = useState<FamilyMemberRow[]>(() => {
+    if (editingApp?.letterCode === 'F.07') {
+      return (editingApp.familyMembers || []).slice(1).map((m) => ({
+        ...m,
+        ket: m.ket === 'Tidak Aktif' ? 'Tidak Aktif' : 'Baru',
+      }));
+    }
+    if (editingApp?.familyMembers && editingApp.familyMembers.length > 0) {
+      return editingApp.familyMembers.map((m) => ({
+        ...m,
+        ket: m.ket === 'Tidak Aktif' ? 'Tidak Aktif' : 'Baru',
+      }));
+    }
+    return [];
+  });
 
   const [sameAsApplicant, setSameAsApplicant] = useState(() => {
     if (!editingApp?.applicantName) return false;
     const key = editingApp.letterCode === 'F.09' ? 'pelaporNama' : 'nama';
     return (editingApp.formData[key] || '').trim() === editingApp.applicantName.trim();
   });
-  const [pelaporSameAddr, setPelaporSameAddr] = useState(
-    () => editingApp?.formData?.pelaporAlamatSama === 'true'
+  const [jenazahSameAddr, setJenazahSameAddr] = useState(
+    () => editingApp?.formData?.jenazahAlamatSama === 'true'
   );
   const [pendingFiles, setPendingFiles] = useState<Partial<Record<AttachmentCategory, File>>>({});
   const [cameraTarget, setCameraTarget] = useState<AttachmentCategory | null>(null);
+  const [activeUploadCat, setActiveUploadCat] = useState<AttachmentCategory>('PENGANTAR_RT_RW');
+  const [hasExplicitUploadTarget, setHasExplicitUploadTarget] = useState(false);
+  const [dragOverCat, setDragOverCat] = useState<AttachmentCategory | null>(null);
+  const [uploadFeedback, setUploadFeedback] = useState<{
+    cat: AttachmentCategory;
+    message: string;
+    isError?: boolean;
+  } | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
   const [previewDoc, setPreviewDoc] = useState<{
     title: string;
     fileName: string;
@@ -152,36 +189,62 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     });
   }, [currentDef, f13SubType]);
 
-  const buildSyncedPelaporFields = (
-    targetLingk: string,
-    targetRt: string,
-    targetRw: string,
-    targetJenazahAlamat: string
+  const computeJenazahFromPelapor = (
+    pelaporDusun?: string,
+    pelaporRt?: string,
+    pelaporRw?: string
   ) => {
-    const cleanJenazah = (targetJenazahAlamat || '').trim();
-    const dusunVal = cleanJenazah
-      ? cleanJenazah.toLowerCase().includes(targetLingk.toLowerCase())
-        ? cleanJenazah
-        : `${cleanJenazah} Lingkungan ${targetLingk}`
-      : `Lingkungan ${targetLingk}`;
-    const composed = composePelaporAlamat({
-      dusun: dusunVal,
-      rt: targetRt,
-      rw: targetRw,
-      desa: 'Kelurahan Mekarsari',
-      kecamatan: 'Banjar',
-      kabKota: 'Kota Banjar',
-      sameAsAlmarhum: true,
-    });
+    const cleanDusun = (pelaporDusun || '').trim();
+    const rawRw = (pelaporRw || '').trim().replace(/[^\d]/g, '').padStart(3, '0');
+    const rawRt = (pelaporRt || '').trim().replace(/[^\d]/g, '').padStart(3, '0');
+
+    let nextLingk = lingkungan;
+    const matchedLingk = LINGKUNGAN_OPTIONS.find((l) =>
+      cleanDusun.toLowerCase().includes(l.toLowerCase())
+    );
+    if (matchedLingk) {
+      nextLingk = matchedLingk;
+    }
+
+    let nextRw = rw;
+    if (rawRw !== '000') {
+      const rwLingk = getLingkunganForRw(rawRw);
+      if (getRwOptionsForLingkungan(rwLingk).includes(rawRw)) {
+        nextRw = rawRw;
+        nextLingk = rwLingk;
+      }
+    } else if (matchedLingk) {
+      const allowedRws = getRwOptionsForLingkungan(matchedLingk);
+      if (!allowedRws.includes(nextRw)) {
+        nextRw = allowedRws[0] || nextRw;
+      }
+    }
+
+    let nextRt = rt;
+    if (rawRt !== '000') {
+      if (getRtOptionsForRw(nextRw).includes(rawRt)) {
+        nextRt = rawRt;
+      }
+    } else {
+      const validRts = getRtOptionsForRw(nextRw);
+      if (!validRts.includes(nextRt)) {
+        nextRt = validRts[0] || nextRt;
+      }
+    }
+
+    const stripped = cleanDusun.replace(/^Lingkungan\s+/i, '').trim();
+    const isOnlyLingkName =
+      stripped.toLowerCase() === nextLingk.toLowerCase() || stripped === '';
+
     return {
-      pelaporDusun: dusunVal,
-      pelaporRt: targetRt,
-      pelaporRw: targetRw,
-      pelaporDesa: 'Kelurahan Mekarsari',
-      pelaporKecamatan: 'Banjar',
-      pelaporKabKota: 'Kota Banjar',
-      pelaporAlamat: composed,
-      pelaporAlamatSama: 'true',
+      nextLingk,
+      nextRw,
+      nextRt,
+      fields: {
+        jenazahAlamat: isOnlyLingkName ? '' : cleanDusun,
+        jenazahAlamatSama: 'true',
+        pelaporAlamatSama: 'false',
+      },
     };
   };
 
@@ -197,11 +260,9 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     if (nextRt !== rt) {
       setRt(nextRt);
     }
-    if (letterCode === 'F.09' && pelaporSameAddr) {
-      setFormData((prev) => ({
-        ...prev,
-        ...buildSyncedPelaporFields(nextLingk, nextRt, nextRw, prev.jenazahAlamat || ''),
-      }));
+    if (letterCode === 'F.09' && jenazahSameAddr) {
+      setJenazahSameAddr(false);
+      setFormData((prev) => ({ ...prev, jenazahAlamatSama: 'false' }));
     }
   };
 
@@ -214,35 +275,39 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     if (nextRt !== rt) {
       setRt(nextRt);
     }
-    if (letterCode === 'F.09' && pelaporSameAddr) {
-      setFormData((prev) => ({
-        ...prev,
-        ...buildSyncedPelaporFields(nextLingk, nextRt, nextRw, prev.jenazahAlamat || ''),
-      }));
+    if (letterCode === 'F.09' && jenazahSameAddr) {
+      setJenazahSameAddr(false);
+      setFormData((prev) => ({ ...prev, jenazahAlamatSama: 'false' }));
     }
   };
 
   const handleRtChange = (nextRt: string) => {
     setRt(nextRt);
-    if (letterCode === 'F.09' && pelaporSameAddr) {
-      setFormData((prev) => ({
-        ...prev,
-        ...buildSyncedPelaporFields(lingkungan, nextRt, rw, prev.jenazahAlamat || ''),
-      }));
+    if (letterCode === 'F.09' && jenazahSameAddr) {
+      setJenazahSameAddr(false);
+      setFormData((prev) => ({ ...prev, jenazahAlamatSama: 'false' }));
     }
   };
 
-  const handleTogglePelaporSameAddr = (checked: boolean) => {
-    setPelaporSameAddr(checked);
+  const handleToggleJenazahSameAddr = (checked: boolean) => {
+    setJenazahSameAddr(checked);
     if (checked) {
+      const synced = computeJenazahFromPelapor(
+        formData.pelaporDusun,
+        formData.pelaporRt,
+        formData.pelaporRw
+      );
+      setLingkungan(synced.nextLingk);
+      setRw(synced.nextRw);
+      setRt(synced.nextRt);
       setFormData((prev) => ({
         ...prev,
-        ...buildSyncedPelaporFields(lingkungan, rt, rw, prev.jenazahAlamat || ''),
+        ...synced.fields,
       }));
     } else {
       setFormData((prev) => ({
         ...prev,
-        pelaporAlamatSama: 'false',
+        jenazahAlamatSama: 'false',
       }));
     }
   };
@@ -257,43 +322,56 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
       | 'pelaporKabKota',
     value: string
   ) => {
-    if (pelaporSameAddr) setPelaporSameAddr(false);
-    setFormData((prev) => {
-      const next = {
-        ...prev,
-        [partKey]: value,
-        pelaporAlamatSama: 'false',
-      };
-      next.pelaporAlamat = composePelaporAlamat({
-        dusun: next.pelaporDusun,
-        rt: next.pelaporRt,
-        rw: next.pelaporRw,
-        desa: next.pelaporDesa,
-        kecamatan: next.pelaporKecamatan,
-        kabKota: next.pelaporKabKota,
-      });
-      return next;
+    const next = {
+      ...formData,
+      [partKey]: value,
+      pelaporAlamatSama: 'false',
+    };
+    next.pelaporAlamat = composePelaporAlamat({
+      dusun: next.pelaporDusun,
+      rt: next.pelaporRt,
+      rw: next.pelaporRw,
+      desa: next.pelaporDesa,
+      kecamatan: next.pelaporKecamatan,
+      kabKota: next.pelaporKabKota,
     });
+    if (
+      jenazahSameAddr &&
+      (partKey === 'pelaporDusun' || partKey === 'pelaporRt' || partKey === 'pelaporRw')
+    ) {
+      const synced = computeJenazahFromPelapor(
+        next.pelaporDusun,
+        next.pelaporRt,
+        next.pelaporRw
+      );
+      setLingkungan(synced.nextLingk);
+      setRw(synced.nextRw);
+      setRt(synced.nextRt);
+      Object.assign(next, synced.fields);
+    }
+    setFormData(next);
   };
 
   const handleSelectLetter = (nextCode: LetterCode) => {
     setLetterCode(nextCode);
     setSameAsApplicant(false);
-    setPelaporSameAddr(false);
+    setJenazahSameAddr(false);
     const def = LETTER_MAP[nextCode];
     setAssignedSignatoryId(def.defaultSignatoryId);
-    const initial: Record<string, string> = {};
+    const initial: Record<string, string> = nextCode === 'F.07' ? { ket: 'Baru' } : {};
     for (const f of def.fields) {
       if (f.defaultValue) initial[f.key] = f.defaultValue;
     }
     setFormData(initial);
+    setFamilyMembers([]);
   };
 
   const handleApplicantNameChange = (value: string) => {
     setApplicantName(value);
-    if (sameAsApplicant) {
-      const targetKey = letterCode === 'F.09' ? 'pelaporNama' : 'nama';
-      setFormData((prev) => ({ ...prev, [targetKey]: value }));
+    if (letterCode === 'F.09') {
+      setFormData((prev) => ({ ...prev, pelaporNama: value }));
+    } else if (sameAsApplicant) {
+      setFormData((prev) => ({ ...prev, nama: value }));
     }
   };
 
@@ -313,8 +391,9 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
       if (key === 'nik' && !isResubmit) {
         setApplicantNik(value);
       }
-      if (key === 'jenazahAlamat' && letterCode === 'F.09' && pelaporSameAddr) {
-        Object.assign(next, buildSyncedPelaporFields(lingkungan, rt, rw, value));
+      if (key === 'jenazahAlamat' && letterCode === 'F.09' && jenazahSameAddr) {
+        setJenazahSameAddr(false);
+        next.jenazahAlamatSama = 'false';
       }
       if (key === 'penghasilanNominal' && letterCode === 'F.23') {
         const numeric = Number(value.replace(/[^\d]/g, ''));
@@ -326,20 +405,185 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     });
   };
 
-  const handleFilePick = (cat: AttachmentCategory, file: File | null) => {
-    if (!file) return;
+  const showUploadFeedback = useCallback(
+    (cat: AttachmentCategory, message: string, isError = false) => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+      setUploadFeedback({ cat, message, isError });
+      feedbackTimerRef.current = window.setTimeout(() => {
+        setUploadFeedback((prev) => (prev?.cat === cat ? null : prev));
+        feedbackTimerRef.current = null;
+      }, 4500);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const normalizeIncomingFile = useCallback((cat: AttachmentCategory, rawFile: File): File => {
     const allowed = ['application/pdf', 'image/jpeg', 'image/png'];
-    if (!allowed.includes(file.type)) {
-      setError('Format lampiran harus berupa PDF, JPG, atau PNG.');
-      return;
+    let mime = rawFile.type;
+    if (!allowed.includes(mime)) {
+      const lower = rawFile.name.toLowerCase();
+      if (lower.endsWith('.pdf')) mime = 'application/pdf';
+      else if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) mime = 'image/jpeg';
+      else if (lower.endsWith('.png')) mime = 'image/png';
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setError('Ukuran setiap file lampiran maksimal 5 MB.');
-      return;
+    const ext =
+      mime === 'application/pdf' ? 'pdf' : mime === 'image/jpeg' ? 'jpg' : mime === 'image/png' ? 'png' : '';
+    const isGenericName =
+      !rawFile.name ||
+      rawFile.name.toLowerCase() === 'image.png' ||
+      rawFile.name.toLowerCase() === 'image.jpg' ||
+      rawFile.name.toLowerCase() === 'blob';
+
+    if (ext && (isGenericName || mime !== rawFile.type)) {
+      const fileName = isGenericName ? `scan_${cat.toLowerCase()}_${Date.now()}.${ext}` : rawFile.name;
+      return new File([rawFile], fileName, { type: mime, lastModified: Date.now() });
     }
-    setError(null);
-    setPendingFiles((prev) => ({ ...prev, [cat]: file }));
-  };
+    return rawFile;
+  }, []);
+
+  const handleFilePick = useCallback(
+    (cat: AttachmentCategory, file: File | null, sourceLabel?: string) => {
+      if (!file) return false;
+      const normalized = normalizeIncomingFile(cat, file);
+      const allowed = ['application/pdf', 'image/jpeg', 'image/png'];
+      if (!allowed.includes(normalized.type)) {
+        const msg = 'Format lampiran harus berupa PDF, JPG, atau PNG.';
+        setError(msg);
+        showUploadFeedback(cat, msg, true);
+        return false;
+      }
+      if (normalized.size > 5 * 1024 * 1024) {
+        const msg = 'Ukuran setiap file lampiran maksimal 5 MB.';
+        setError(msg);
+        showUploadFeedback(cat, msg, true);
+        return false;
+      }
+      setError(null);
+      setPendingFiles((prev) => ({ ...prev, [cat]: normalized }));
+      setActiveUploadCat(cat);
+      setHasExplicitUploadTarget(true);
+      if (sourceLabel) {
+        showUploadFeedback(cat, sourceLabel);
+      } else {
+        setUploadFeedback((prev) => (prev?.cat === cat ? null : prev));
+      }
+      return true;
+    },
+    [normalizeIncomingFile, showUploadFeedback]
+  );
+
+  const resolvePasteTarget = useCallback((): AttachmentCategory => {
+    if (hasExplicitUploadTarget) return activeUploadCat;
+    const firstEmptyRequired = ATTACHMENT_CATEGORIES.find((cat) => {
+      const info = getAttachmentInfo(cat, letterCode);
+      const hasFile =
+        Boolean(pendingFiles[cat]) ||
+        Boolean(editingApp?.attachments.some((a) => a.category === cat));
+      return info.required && !hasFile;
+    });
+    if (firstEmptyRequired) return firstEmptyRequired;
+    const firstEmpty = ATTACHMENT_CATEGORIES.find((cat) => {
+      const hasFile =
+        Boolean(pendingFiles[cat]) ||
+        Boolean(editingApp?.attachments.some((a) => a.category === cat));
+      return !hasFile;
+    });
+    return firstEmpty || activeUploadCat;
+  }, [activeUploadCat, editingApp, hasExplicitUploadTarget, letterCode, pendingFiles]);
+
+  const handlePasteFromClipboard = useCallback(
+    async (cat: AttachmentCategory) => {
+      setActiveUploadCat(cat);
+      setHasExplicitUploadTarget(true);
+      if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+        showUploadFeedback(
+          cat,
+          'Browser belum mendukung tombol tempel. Klik kartu ini lalu tekan Ctrl+V.',
+          true
+        );
+        return;
+      }
+      try {
+        const items = await navigator.clipboard.read();
+        const supportedTypes = ['application/pdf', 'image/png', 'image/jpeg'];
+        for (const item of items) {
+          const matchedType = item.types.find((t) => supportedTypes.includes(t));
+          if (matchedType) {
+            const blob = await item.getType(matchedType);
+            const ext =
+              matchedType === 'application/pdf'
+                ? 'pdf'
+                : matchedType === 'image/jpeg'
+                ? 'jpg'
+                : 'png';
+            const pastedFile = new File(
+              [blob],
+              `lampiran_${cat.toLowerCase()}_${Date.now()}.${ext}`,
+              { type: matchedType, lastModified: Date.now() }
+            );
+            handleFilePick(cat, pastedFile, 'Berhasil ditempel dari clipboard.');
+            return;
+          }
+        }
+        showUploadFeedback(
+          cat,
+          'Tidak ada gambar atau PDF di clipboard. Salin dokumen lalu coba lagi.',
+          true
+        );
+      } catch {
+        showUploadFeedback(
+          cat,
+          'Akses clipboard dibatasi browser. Klik kartu ini lalu tekan Ctrl+V langsung.',
+          true
+        );
+      }
+    },
+    [handleFilePick, showUploadFeedback]
+  );
+
+  useEffect(() => {
+    const onWindowPaste = (e: ClipboardEvent) => {
+      if (cameraTarget) return;
+      const dt = e.clipboardData;
+      if (!dt) return;
+
+      let candidate: File | null = null;
+      if (dt.files && dt.files.length > 0) {
+        candidate = dt.files[0];
+      } else if (dt.items && dt.items.length > 0) {
+        for (const item of Array.from(dt.items)) {
+          if (
+            item.kind === 'file' &&
+            (item.type.startsWith('image/') || item.type === 'application/pdf')
+          ) {
+            const file = item.getAsFile();
+            if (file) {
+              candidate = file;
+              break;
+            }
+          }
+        }
+      }
+
+      if (!candidate) return;
+      e.preventDefault();
+      const targetCat = resolvePasteTarget();
+      handleFilePick(targetCat, candidate, 'Berhasil ditempel lewat Ctrl+V.');
+    };
+
+    window.addEventListener('paste', onWindowPaste);
+    return () => window.removeEventListener('paste', onWindowPaste);
+  }, [cameraTarget, handleFilePick, resolvePasteTarget]);
 
   const closePreview = () => {
     setPreviewDoc((prev) => {
@@ -352,7 +596,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     if (previewDoc?.url) URL.revokeObjectURL(previewDoc.url);
     const url = URL.createObjectURL(file);
     setPreviewDoc({
-      title: ATTACHMENT_LABELS[cat].label,
+      title: getAttachmentInfo(cat, letterCode).label,
       fileName: file.name,
       mimeType: file.type,
       url,
@@ -366,7 +610,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
       if (previewDoc?.url) URL.revokeObjectURL(previewDoc.url);
       const url = URL.createObjectURL(blob);
       setPreviewDoc({
-        title: ATTACHMENT_LABELS[cat].label,
+        title: getAttachmentInfo(cat, letterCode).label,
         fileName: att.originalName,
         mimeType: att.mimeType,
         url,
@@ -404,6 +648,10 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     }
 
     if (letterCode === 'F.09') {
+      if (!formData.pelaporNik?.trim()) {
+        setError('NIK Pelapor wajib diisi.');
+        return;
+      }
       const missingPart =
         !formData.pelaporDusun?.trim() ||
         !formData.pelaporRt?.trim() ||
@@ -417,10 +665,92 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
         );
         return;
       }
+      if (!parseDayDateValue(formData.hariTanggalWafat || '').isoDate) {
+        setError('Mohon pilih Tanggal Meninggal pada kolom Hari / Tanggal Meninggal.');
+        return;
+      }
+    }
+
+    if (letterCode === 'F.11') {
+      const missingAsal =
+        !formData.alamatAsalDusun?.trim() ||
+        !formData.alamatAsalRt?.trim() ||
+        !formData.alamatAsalRw?.trim() ||
+        !formData.provinsiAsal?.trim() ||
+        !formData.kotaAsal?.trim() ||
+        !formData.kecamatanAsal?.trim() ||
+        !formData.desaAsal?.trim() ||
+        !formData.kodePosAsal?.trim();
+      if (missingAsal) {
+        setError('Mohon lengkapi seluruh kolom Alamat Asal (Sesuai E-KTP) termasuk Kode Pos.');
+        return;
+      }
+    }
+
+    if (letterCode === 'F.07') {
+      if (!applicantNik.trim()) {
+        setError('NIK pemohon wajib diisi.');
+        return;
+      }
+      const parsedApplicantTtl = parseTtlValue(formData.ttl || '');
+      if (!parsedApplicantTtl.place || !parsedApplicantTtl.isoDate) {
+        setError('Mohon lengkapi Tempat Lahir dan Pilih Tanggal Lahir pada data pemohon.');
+        return;
+      }
     }
 
     setSubmitting(true);
     try {
+      const applicantKet = formData.ket === 'Tidak Aktif' ? 'Tidak Aktif' : 'Baru';
+      const baseFormData: Record<string, string> =
+        letterCode === 'F.07'
+          ? {
+              ...formData,
+              nik: applicantNik.trim(),
+              ttl: (formData.ttl || '').trim(),
+              ket: applicantKet,
+              sifat: 'Penting',
+              lampiran: '1 (satu) berkas',
+              perihal: 'Pengantar Permohonan Usulan Kepesertaan PBI JKN',
+            }
+          : formData;
+      const submitFormData =
+        letterCode === 'F.09'
+          ? {
+              ...baseFormData,
+              pelaporNama: effectiveName,
+              pelaporNik: (formData.pelaporNik || '').trim(),
+              pelaporAlamatSama: 'false',
+            }
+          : letterCode === 'F.11'
+          ? {
+              ...baseFormData,
+              nama: effectiveName,
+              nik: (applicantNik.trim() || formData.nik || '').trim(),
+            }
+          : baseFormData;
+      const syncedAlamat = formData.alamatDetail?.trim()
+        ? getFullAddress(formData.alamatDetail, lingkungan, rt, rw, false)
+        : '';
+      const submitFamilyMembers = currentDef.hasFamilyTable
+        ? [
+            {
+              nama: effectiveName,
+              nik: applicantNik.trim(),
+              ttl: (formData.ttl || '').trim(),
+              alamat: syncedAlamat,
+              shdk: '',
+              ket: applicantKet,
+            },
+            ...familyMembers
+              .filter((m) => m.nama.trim())
+              .map((m) => ({
+                ...m,
+                alamat: syncedAlamat,
+                ket: m.ket === 'Tidak Aktif' ? 'Tidak Aktif' : 'Baru',
+              })),
+          ]
+        : undefined;
       let saved: LetterApplication;
       if (isResubmit && editingApp) {
         const res = await api.resubmitApplication(editingApp.id, {
@@ -430,8 +760,8 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
           rt,
           rw,
           lingkungan,
-          formData,
-          familyMembers: currentDef.hasFamilyTable ? familyMembers : undefined,
+          formData: submitFormData,
+          familyMembers: submitFamilyMembers,
           declarationAccepted: true,
         });
         saved = res.application;
@@ -448,8 +778,8 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
           lingkungan,
           assignedSignatoryId,
           assignedSupervisorUsername: assignedSupervisorUsername || undefined,
-          formData,
-          familyMembers: currentDef.hasFamilyTable ? familyMembers : undefined,
+          formData: submitFormData,
+          familyMembers: submitFamilyMembers,
           declarationAccepted: true,
         });
         saved = res.application;
@@ -591,6 +921,8 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
             <h3 className="text-sm font-bold text-slate-900 mb-3">
               {letterCode === 'F.09'
                 ? 'Kontak Pemohon / Pelapor'
+                : letterCode === 'F.11'
+                ? 'Identitas & Kontak Pemohon'
                 : 'Kontak Pemohon & Wilayah Domisili'}
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -620,7 +952,230 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
-              {letterCode !== 'F.09' && (
+              {letterCode === 'F.09' && (
+                <>
+                  <div className="sm:col-span-2 lg:col-span-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        NIK Pelapor *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        inputMode="numeric"
+                        maxLength={16}
+                        value={formData.pelaporNik || ''}
+                        onChange={(e) => {
+                          const val = e.target.value.replace(/[^\d]/g, '');
+                          handleFieldChange('pelaporNik', val);
+                        }}
+                        placeholder="16 digit NIK sesuai E-KTP"
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Pekerjaan Pelapor *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={formData.pelaporPekerjaan || ''}
+                        onChange={(e) => handleFieldChange('pelaporPekerjaan', e.target.value)}
+                        placeholder="Contoh: Wiraswasta / Karyawan Swasta"
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Hubungan dengan Almarhum/Almarhumah *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={formData.hubunganPelapor || ''}
+                        onChange={(e) => handleFieldChange('hubunganPelapor', e.target.value)}
+                        placeholder="Anak Kandung / Istri / Suami"
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                    </div>
+                  </div>
+                  <div className="sm:col-span-2 lg:col-span-4">
+                    <TtlFieldInput
+                      label="Tempat / Tgl. Lahir Pelapor"
+                      value={formData.pelaporTtl || ''}
+                      required
+                      onChange={(combined) => handleFieldChange('pelaporTtl', combined)}
+                    />
+                  </div>
+                  <div className="sm:col-span-2 lg:col-span-4 p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-800">
+                        Alamat Pelapor *
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
+                      <div className="sm:col-span-4">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Dusun / Lingkungan *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={formData.pelaporDusun || ''}
+                          placeholder="Contoh: Sukarame / Jl. Gotong Royong"
+                          onChange={(e) =>
+                            handlePelaporAddrPartChange('pelaporDusun', e.target.value)
+                          }
+                          className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                      <div className="sm:col-span-1">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          RT *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={formData.pelaporRt || ''}
+                          placeholder="001"
+                          onChange={(e) =>
+                            handlePelaporAddrPartChange('pelaporRt', e.target.value)
+                          }
+                          className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                      <div className="sm:col-span-1">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          RW *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={formData.pelaporRw || ''}
+                          placeholder="001"
+                          onChange={(e) =>
+                            handlePelaporAddrPartChange('pelaporRw', e.target.value)
+                          }
+                          className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Desa / Kelurahan *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={formData.pelaporDesa || ''}
+                          placeholder="Contoh: Kelurahan Mekarsari"
+                          onChange={(e) =>
+                            handlePelaporAddrPartChange('pelaporDesa', e.target.value)
+                          }
+                          className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Kecamatan *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={formData.pelaporKecamatan || ''}
+                          placeholder="Contoh: Kecamatan Banjar"
+                          onChange={(e) =>
+                            handlePelaporAddrPartChange('pelaporKecamatan', e.target.value)
+                          }
+                          className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Kabupaten / Kota *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={formData.pelaporKabKota || ''}
+                          placeholder="Contoh: Kota Banjar"
+                          onChange={(e) =>
+                            handlePelaporAddrPartChange('pelaporKabKota', e.target.value)
+                          }
+                          className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
+              {letterCode === 'F.07' && (
+                <>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      NIK *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      inputMode="numeric"
+                      maxLength={16}
+                      value={applicantNik}
+                      onChange={(e) => {
+                        const val = e.target.value.replace(/[^\d]/g, '');
+                        setApplicantNik(val);
+                        handleFieldChange('nik', val);
+                      }}
+                      placeholder="16 digit NIK sesuai E-KTP"
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Keterangan *
+                    </label>
+                    <select
+                      required
+                      value={formData.ket === 'Tidak Aktif' ? 'Tidak Aktif' : 'Baru'}
+                      onChange={(e) => handleFieldChange('ket', e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      <option value="Baru">Baru</option>
+                      <option value="Tidak Aktif">Tidak Aktif</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2 lg:col-span-4">
+                    <TtlFieldInput
+                      label="Tempat & Tanggal Lahir"
+                      value={formData.ttl || ''}
+                      required
+                      onChange={(combined) => handleFieldChange('ttl', combined)}
+                    />
+                  </div>
+                </>
+              )}
+              {letterCode === 'F.11' && (
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    NIK *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    inputMode="numeric"
+                    maxLength={16}
+                    value={applicantNik}
+                    onChange={(e) => {
+                      const val = e.target.value.replace(/[^\d]/g, '');
+                      setApplicantNik(val);
+                      handleFieldChange('nik', val);
+                    }}
+                    placeholder="16 digit NIK sesuai E-KTP"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              )}
+              {letterCode !== 'F.09' && letterCode !== 'F.11' && (
                 <>
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -701,13 +1256,25 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
             </div>
           </div>
 
-          {/* Dynamic Letter Fields */}
+          {/* Dynamic Letter Fields (F.07 Rincian dikunci ke nilai default dan tidak ditampilkan) */}
+          {letterCode !== 'F.07' && (
           <div className="pt-4 border-t border-slate-200">
             <h3 className="text-sm font-bold text-slate-900 mb-3">
               Rincian Isi Surat ({currentDef.code})
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {visibleFields.map((field) => {
+                if (
+                  letterCode === 'F.09' &&
+                  (field.key === 'pelaporNama' ||
+                    field.key === 'pelaporNik' ||
+                    field.key === 'pelaporTtl' ||
+                    field.key === 'pelaporPekerjaan' ||
+                    field.key === 'pelaporAlamat' ||
+                    field.key === 'hubunganPelapor')
+                ) {
+                  return null;
+                }
                 const isTtlField = field.key === 'ttl' || field.key.endsWith('Ttl');
                 if (isTtlField) {
                   return (
@@ -723,7 +1290,9 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                 }
                 if (
                   letterCode === 'F.11' &&
-                  (field.key === 'desaAsal' ||
+                  (field.key === 'nama' ||
+                    field.key === 'nik' ||
+                    field.key === 'desaAsal' ||
                     field.key === 'kecamatanAsal' ||
                     field.key === 'kotaAsal' ||
                     field.key === 'provinsiAsal')
@@ -732,14 +1301,110 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                 }
                 if (letterCode === 'F.11' && field.key === 'alamatAsal') {
                   return (
-                    <F11AlamatKtpFields
-                      key="f11-alamat-asal"
-                      formData={formData}
-                      lingkungan={lingkungan}
-                      rt={rt}
-                      rw={rw}
-                      onPatch={(patch) => setFormData((prev) => ({ ...prev, ...patch }))}
-                    />
+                    <React.Fragment key="f11-alamat-block">
+                      <F11AlamatKtpFields
+                        formData={formData}
+                        onPatch={(patch) => setFormData((prev) => ({ ...prev, ...patch }))}
+                      />
+                      <div className="sm:col-span-2 p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+                        <span className="block text-xs font-semibold text-slate-800">
+                          Alamat Domisili (Kelurahan Mekarsari) *
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                          <div className="sm:col-span-2">
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              Lingkungan *
+                            </label>
+                            <select
+                              value={lingkungan}
+                              onChange={(e) => handleLingkunganChange(e.target.value)}
+                              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                            >
+                              {LINGKUNGAN_OPTIONS.map((l) => (
+                                <option key={l} value={l}>
+                                  Lingkungan {l}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              RW *
+                            </label>
+                            <select
+                              value={rw}
+                              onChange={(e) => handleRwChange(e.target.value)}
+                              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                            >
+                              {getRwOptionsForLingkungan(lingkungan).map((r) => (
+                                <option key={r} value={r}>
+                                  RW {r}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              RT *
+                            </label>
+                            <select
+                              value={rt}
+                              onChange={(e) => handleRtChange(e.target.value)}
+                              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                            >
+                              {getRtOptionsForRw(rw).map((r) => (
+                                <option key={r} value={r}>
+                                  RT {r}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="sm:col-span-4">
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              {alamatDetailField?.label || 'Alamat Jalan / Dusun Domisili'}{' '}
+                              <span className="font-normal text-slate-400">(Opsional)</span>
+                            </label>
+                            <input
+                              type="text"
+                              value={formData.alamatDetail || ''}
+                              placeholder={
+                                alamatDetailField?.placeholder || 'Contoh: Jl. Gotong Royong No. 12'
+                              }
+                              onChange={(e) => handleFieldChange('alamatDetail', e.target.value)}
+                              className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                            />
+                          </div>
+                          <div className="sm:col-span-4 text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
+                            <span>
+                              Ketua RT {rt}/{rw}:{' '}
+                              <strong className="text-slate-900">
+                                {findRtOfficial(rw, rt)?.nama || '-'}
+                              </strong>
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              Ketua RW {rw}:{' '}
+                              <strong className="text-slate-900">
+                                {findRwOfficial(rw)?.nama || '-'}
+                              </strong>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </React.Fragment>
+                  );
+                }
+                if (letterCode === 'F.09' && field.key === 'hariTanggalWafat') {
+                  return (
+                    <div key={`${field.key}-${field.label}`} className="sm:col-span-2">
+                      <DayDateFieldInput
+                        dayLabel="Hari Meninggal"
+                        dateLabel="Tanggal Meninggal"
+                        value={formData[field.key] || ''}
+                        required={field.required}
+                        onChange={(combined) => handleFieldChange(field.key, combined)}
+                      />
+                    </div>
                   );
                 }
                 if (letterCode === 'F.09' && field.key === 'jenazahAlamat') {
@@ -748,9 +1413,20 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                       key={`${field.key}-${field.label}`}
                       className="sm:col-span-2 p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3"
                     >
-                      <span className="block text-xs font-semibold text-slate-800">
-                        Alamat Lengkap Almarhum/Almarhumah *
-                      </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-800">
+                          Alamat Lengkap Almarhum/Almarhumah *
+                        </span>
+                        <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={jenazahSameAddr}
+                            onChange={(e) => handleToggleJenazahSameAddr(e.target.checked)}
+                            className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                          />
+                          <span>Sama dengan alamat Pelapor</span>
+                        </label>
+                      </div>
                       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                         <div className="sm:col-span-2">
                           <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -832,121 +1508,6 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                     </div>
                   );
                 }
-                if (letterCode === 'F.09' && field.key === 'pelaporAlamat') {
-                  return (
-                    <div
-                      key={`${field.key}-${field.label}`}
-                      className="sm:col-span-2 p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-slate-800">
-                          Alamat Pelapor *
-                        </span>
-                        <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={pelaporSameAddr}
-                            onChange={(e) => handleTogglePelaporSameAddr(e.target.checked)}
-                            className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
-                          />
-                          <span>Sama dengan alamat Almarhum/Almarhumah</span>
-                        </label>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
-                        <div className="sm:col-span-4">
-                          <label className="block text-xs font-semibold text-slate-700 mb-1">
-                            Dusun / Lingkungan *
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={formData.pelaporDusun || ''}
-                            placeholder="Contoh: Sukarame / Jl. Gotong Royong"
-                            onChange={(e) =>
-                              handlePelaporAddrPartChange('pelaporDusun', e.target.value)
-                            }
-                            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                          />
-                        </div>
-                        <div className="sm:col-span-1">
-                          <label className="block text-xs font-semibold text-slate-700 mb-1">
-                            RT *
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={formData.pelaporRt || ''}
-                            placeholder="001"
-                            onChange={(e) =>
-                              handlePelaporAddrPartChange('pelaporRt', e.target.value)
-                            }
-                            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
-                          />
-                        </div>
-                        <div className="sm:col-span-1">
-                          <label className="block text-xs font-semibold text-slate-700 mb-1">
-                            RW *
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={formData.pelaporRw || ''}
-                            placeholder="001"
-                            onChange={(e) =>
-                              handlePelaporAddrPartChange('pelaporRw', e.target.value)
-                            }
-                            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
-                          />
-                        </div>
-                        <div className="sm:col-span-2">
-                          <label className="block text-xs font-semibold text-slate-700 mb-1">
-                            Desa / Kelurahan *
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={formData.pelaporDesa || ''}
-                            placeholder="Contoh: Mekarsari"
-                            onChange={(e) =>
-                              handlePelaporAddrPartChange('pelaporDesa', e.target.value)
-                            }
-                            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                          />
-                        </div>
-                        <div className="sm:col-span-2">
-                          <label className="block text-xs font-semibold text-slate-700 mb-1">
-                            Kecamatan *
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={formData.pelaporKecamatan || ''}
-                            placeholder="Contoh: Banjar"
-                            onChange={(e) =>
-                              handlePelaporAddrPartChange('pelaporKecamatan', e.target.value)
-                            }
-                            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                          />
-                        </div>
-                        <div className="sm:col-span-2">
-                          <label className="block text-xs font-semibold text-slate-700 mb-1">
-                            Kabupaten / Kota *
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={formData.pelaporKabKota || ''}
-                            placeholder="Contoh: Kota Banjar"
-                            onChange={(e) =>
-                              handlePelaporAddrPartChange('pelaporKabKota', e.target.value)
-                            }
-                            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  );
-                }
                 return (
                   <div
                     key={`${field.key}-${field.label}`}
@@ -954,10 +1515,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                       field.key === 'keperluan' ||
                       field.key === 'perihal' ||
                       field.key === 'alamatUsaha' ||
-                      field.key === 'dimakamkanDi' ||
-                      field.key === 'jenazahPekerjaan' ||
-                      field.key === 'pelaporPekerjaan' ||
-                      field.key === 'hubunganPelapor'
+                      field.key === 'jenazahPekerjaan'
                         ? 'sm:col-span-2'
                         : ''
                     }
@@ -1014,6 +1572,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
               })}
             </div>
           </div>
+          )}
 
           {/* F.07 PBI JKN Proposal Table */}
           {currentDef.hasFamilyTable && (
@@ -1021,10 +1580,10 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">
-                    Daftar Warga Usulan PBI JKN (Tabel F.07)
+                    Daftar Anggota Keluarga Usulan PBI JKN (Tabel F.07)
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Isi data warga yang diusulkan sesuai format surat: Nama Lengkap, NIK, Tempat/Tgl. Lahir, Alamat (RT/RW), dan Keterangan.
+                    Data pemohon otomatis masuk sebagai Usulan #1. Tambahkan anggota keluarga lain bila diperlukan. Alamat otomatis mengikuti Kontak Pemohon &amp; Wilayah Domisili.
                   </p>
                 </div>
                 <button
@@ -1032,16 +1591,48 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                   onClick={() =>
                     setFamilyMembers((prev) => [
                       ...prev,
-                      { nama: '', nik: '', ttl: '', alamat: '', shdk: '', ket: 'Baru / Tidak Aktif' },
+                      { nama: '', nik: '', ttl: '', alamat: '', shdk: '', ket: 'Baru' },
                     ])
                   }
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 rounded-lg hover:bg-blue-100 whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  Tambah Warga
+                  Tambah Anggota Keluarga
                 </button>
               </div>
               <div className="space-y-3">
+                {/* Auto-included Applicant Row (#1) */}
+                <div className="p-3.5 bg-blue-50/60 border border-blue-200 rounded-lg space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-blue-900">
+                      Usulan #1 — Pemohon (Otomatis)
+                    </span>
+                    <span className="text-[11px] font-medium text-blue-700">
+                      {formData.ket === 'Tidak Aktif' ? 'Tidak Aktif' : 'Baru'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-slate-700">
+                    <div>
+                      <span className="block text-[11px] text-slate-500">Nama Lengkap</span>
+                      <span className="font-semibold text-slate-900">
+                        {applicantName.trim() || '-'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[11px] text-slate-500">NIK</span>
+                      <span className="font-mono font-semibold text-slate-900">
+                        {applicantNik.trim() || '-'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[11px] text-slate-500">Tempat / Tgl. Lahir</span>
+                      <span className="font-semibold text-slate-900">
+                        {(formData.ttl || '').trim() || '-'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
                 {familyMembers.map((row, idx) => (
                   <div
                     key={idx}
@@ -1049,15 +1640,14 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-slate-700">
-                        Usulan #{idx + 1}
+                        Usulan #{idx + 2} — Anggota Keluarga
                       </span>
                       <button
                         type="button"
-                        disabled={familyMembers.length === 1}
                         onClick={() =>
                           setFamilyMembers((prev) => prev.filter((_, i) => i !== idx))
                         }
-                        className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-red-600 disabled:opacity-30"
+                        className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-red-600"
                         title="Hapus baris"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1090,10 +1680,12 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                         <input
                           type="text"
                           required
+                          inputMode="numeric"
+                          maxLength={16}
                           placeholder="16 digit NIK"
                           value={row.nik || ''}
                           onChange={(e) => {
-                            const val = e.target.value;
+                            const val = e.target.value.replace(/[^\d]/g, '');
                             setFamilyMembers((prev) =>
                               prev.map((m, i) => (i === idx ? { ...m, nik: val } : m))
                             );
@@ -1106,7 +1698,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                           Keterangan *
                         </label>
                         <select
-                          value={row.ket || 'Baru / Tidak Aktif'}
+                          value={row.ket === 'Tidak Aktif' ? 'Tidak Aktif' : 'Baru'}
                           onChange={(e) => {
                             const val = e.target.value;
                             setFamilyMembers((prev) =>
@@ -1115,7 +1707,6 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                           }}
                           className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
                         >
-                          <option value="Baru / Tidak Aktif">Baru / Tidak Aktif</option>
                           <option value="Baru">Baru</option>
                           <option value="Tidak Aktif">Tidak Aktif</option>
                         </select>
@@ -1130,26 +1721,6 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                         );
                       }}
                     />
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Alamat (RT/RW){' '}
-                        <span className="font-normal text-slate-400">
-                          (Kosongkan jika sama dengan Lingkungan {lingkungan} RT. {rt} RW. {rw})
-                        </span>
-                      </label>
-                      <input
-                        type="text"
-                        placeholder={`Lingkungan ${lingkungan}, RT. ${rt} RW. ${rw}`}
-                        value={row.alamat || ''}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setFamilyMembers((prev) =>
-                            prev.map((m, i) => (i === idx ? { ...m, alamat: val } : m))
-                          );
-                        }}
-                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      />
-                    </div>
                   </div>
                 ))}
               </div>
@@ -1160,46 +1731,110 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
           <div className="pt-4 border-t border-slate-200">
             <h3 className="text-sm font-bold text-slate-900 mb-1">Unggah Dokumen Lampiran</h3>
             <p className="text-xs text-slate-500 mb-3">
-              Pilih file atau ambil foto langsung menggunakan kamera. Seluruh lampiran akan digabung
-              otomatis dengan surat siap cetak menjadi 1 file PDF saat diarsipkan ke Google Drive.
+              Pilih file, seret file (<em>Drag &amp; Drop</em>), tempel (<kbd className="rounded border border-slate-300 bg-slate-100 px-1 py-0.5 font-mono text-[10px] text-slate-700">Ctrl+V</kbd>),
+              atau ambil foto langsung menggunakan kamera. Seluruh lampiran akan digabung otomatis
+              dengan surat siap cetak menjadi 1 file PDF saat diarsipkan ke Google Drive.
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               {ATTACHMENT_CATEGORIES.map((cat) => {
-                const info = ATTACHMENT_LABELS[cat];
+                const info = getAttachmentInfo(cat, letterCode);
                 const picked = pendingFiles[cat];
                 const existing = editingApp?.attachments.find((a) => a.category === cat);
                 const hasFile = Boolean(picked || existing);
+                const isDragOver = dragOverCat === cat;
+                const isActiveTarget = hasExplicitUploadTarget && activeUploadCat === cat;
+                const feedback = uploadFeedback?.cat === cat ? uploadFeedback : null;
                 return (
                   <div
                     key={cat}
-                    className={`p-3.5 border rounded-lg transition-colors flex flex-col justify-between gap-3 ${
-                      hasFile
-                        ? 'border-emerald-300 bg-emerald-50/40'
-                        : 'border-dashed border-slate-300 bg-slate-50'
+                    onClick={() => {
+                      setActiveUploadCat(cat);
+                      setHasExplicitUploadTarget(true);
+                    }}
+                    onDragEnter={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setDragOverCat(cat);
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+                      if (dragOverCat !== cat) setDragOverCat(cat);
+                    }}
+                    onDragLeave={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        setDragOverCat((prev) => (prev === cat ? null : prev));
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setDragOverCat(null);
+                      const droppedFile = e.dataTransfer?.files?.[0] || null;
+                      if (droppedFile) {
+                        handleFilePick(cat, droppedFile, 'File berhasil ditambahkan lewat seret & lepas.');
+                      }
+                    }}
+                    className={`p-3.5 border rounded-lg transition-all flex flex-col justify-between gap-3 cursor-pointer ${
+                      isDragOver
+                        ? 'border-blue-600 bg-blue-50/80 ring-2 ring-blue-300'
+                        : hasFile
+                        ? `border-emerald-300 bg-emerald-50/40 ${isActiveTarget ? 'ring-2 ring-blue-200' : ''}`
+                        : `border-dashed border-slate-300 bg-slate-50 ${
+                            isActiveTarget ? 'border-blue-400 ring-2 ring-blue-200' : 'hover:border-slate-400'
+                          }`
                     }`}
                   >
                     <div className="flex items-start gap-3">
                       <FileUp
                         className={`w-5 h-5 shrink-0 mt-0.5 ${
-                          hasFile ? 'text-emerald-700' : 'text-blue-700'
+                          isDragOver
+                            ? 'text-blue-700'
+                            : hasFile
+                            ? 'text-emerald-700'
+                            : 'text-blue-700'
                         }`}
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold text-slate-900">
-                          {info.label}
-                          {info.required ? ' *' : ''}
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="text-xs font-semibold text-slate-900">
+                            {info.label}
+                            {info.required ? ' *' : ''}
+                          </span>
+                          {isActiveTarget && !isDragOver && (
+                            <span className="text-[10px] font-medium text-blue-700">
+                              Target Ctrl+V
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-slate-600 mt-0.5 leading-snug break-all">
-                          {picked
+                          {isDragOver
+                            ? 'Lepaskan file PDF, JPG, atau PNG di sini...'
+                            : picked
                             ? `Terpilih: ${picked.name} (${Math.max(1, Math.round(picked.size / 1024))} KB)`
                             : existing
                             ? `Tersimpan: ${existing.originalName} (${Math.max(1, Math.round(existing.sizeBytes / 1024))} KB)`
                             : info.hint}
                         </div>
+                        {feedback && (
+                          <div
+                            className={`mt-1 text-[11px] font-medium leading-snug ${
+                              feedback.isError ? 'text-red-600' : 'text-emerald-700'
+                            }`}
+                          >
+                            {feedback.message}
+                          </div>
+                        )}
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 pl-8">
-                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 cursor-pointer">
+                    <div
+                      className="flex flex-wrap items-center gap-2 pl-8"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 cursor-pointer">
                         <FileUp className="w-3.5 h-3.5 text-blue-700" />
                         {hasFile ? 'Ganti File' : 'Pilih File'}
                         <input
@@ -1215,16 +1850,25 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setCameraTarget(cat)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100"
                       >
                         <Camera className="w-3.5 h-3.5" />
                         Kamera
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handlePasteFromClipboard(cat)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
+                        title="Tempel gambar/PDF dari clipboard (Ctrl+V)"
+                      >
+                        <ClipboardPaste className="w-3.5 h-3.5 text-slate-600" />
+                        Tempel
                       </button>
                       {picked && (
                         <button
                           type="button"
                           onClick={() => openPickedPreview(cat, picked)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           Lihat Dokumen
@@ -1234,7 +1878,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                         <button
                           type="button"
                           onClick={() => openExistingPreview(cat, existing)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           Lihat Dokumen
@@ -1337,7 +1981,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
 
       {cameraTarget && (
         <CameraCaptureModal
-          title={ATTACHMENT_LABELS[cameraTarget].label}
+          title={getAttachmentInfo(cameraTarget, letterCode).label}
           onCapture={(file) => handleFilePick(cameraTarget, file)}
           onClose={() => setCameraTarget(null)}
         />

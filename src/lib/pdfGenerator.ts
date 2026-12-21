@@ -1,7 +1,8 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { PDFDocument } from 'pdf-lib';
+import { degrees, PDFBool, PDFDocument, PDFName } from 'pdf-lib';
 import {
+  formatF09Text,
   formatIndonesianDate,
   formatRupiah,
   getF09AlmarhumAlamatLines,
@@ -17,6 +18,17 @@ import {
 } from '../constants/lantera';
 import type { AttachmentCategory, LetterApplication } from '../types/lantera';
 import { api } from './api';
+
+const A4_SHORT_MM = 210;
+const A4_LONG_MM = 297;
+const A4_SHORT_PT = 595.28; // 210 mm
+const A4_LONG_PT = 841.89; // 297 mm
+
+// Hanya F.09 yang menggunakan kertas F4 / Folio lanskap
+const F4_SHORT_MM = 215;
+const F4_LONG_MM = 330;
+const F4_SHORT_PT = 609.45; // 215 mm
+const F4_LONG_PT = 935.43; // 330 mm
 
 let cachedLogoDataUrl: string | null = null;
 
@@ -108,28 +120,100 @@ function drawKeyValueRows(
   rows: [string, string][],
   startY: number,
   leftX = 28,
-  colonX = 82,
-  maxWidth = 108
+  colonX = 76,
+  maxWidth = 117
 ): number {
   let y = startY;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(12);
+  doc.setLineHeightFactor(1.45);
+  const lineH = 12 * 0.352778 * 1.45; // 6.14 mm
   for (const [label, value] of rows) {
     doc.text(label, leftX, y);
     doc.text(':', colonX, y);
     const wrapped = doc.splitTextToSize(value || '-', maxWidth);
     doc.text(wrapped, colonX + 4, y);
-    y += Math.max(6.4, wrapped.length * 5.6 + 1);
+    y += wrapped.length * lineH + 1.2;
   }
   return y;
 }
 
+function drawJustifiedLine(
+  doc: jsPDF,
+  line: string,
+  x: number,
+  y: number,
+  targetWidth: number
+): void {
+  const words = line.trim().split(/\s+/).filter(Boolean);
+  if (words.length <= 1) {
+    doc.text(line.trim(), x, y);
+    return;
+  }
+  const totalWordsW = words.reduce((sum, w) => sum + doc.getTextWidth(w), 0);
+  const gap = Math.max(doc.getTextWidth(' '), (targetWidth - totalWordsW) / (words.length - 1));
+  let curX = x;
+  for (const w of words) {
+    doc.text(w, curX, y);
+    curX += doc.getTextWidth(w) + gap;
+  }
+}
+
+function drawIndentedParagraph(
+  doc: jsPDF,
+  text: string,
+  leftX: number,
+  startY: number,
+  maxWidth: number,
+  indentMm = 12,
+  lineHeightFactor = 1.45,
+  justify = true
+): number {
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(12);
+  doc.setLineHeightFactor(lineHeightFactor);
+  const lineH = 12 * 0.352778 * lineHeightFactor;
+  const clean = text.replace(/\s+/g, ' ').trim();
+  const firstWrap = doc.splitTextToSize(clean, maxWidth - indentMm) as string[];
+  if (firstWrap.length === 0) return startY;
+
+  const firstLine = firstWrap[0].trim();
+  const restText = clean.slice(firstLine.length).trim();
+
+  let y = startY;
+  if (!restText) {
+    doc.text(firstLine, leftX + indentMm, y);
+    return y + lineH;
+  }
+
+  if (justify) {
+    drawJustifiedLine(doc, firstLine, leftX + indentMm, y, maxWidth - indentMm);
+  } else {
+    doc.text(firstLine, leftX + indentMm, y);
+  }
+  y += lineH;
+
+  const restLines = doc.splitTextToSize(restText, maxWidth) as string[];
+  restLines.forEach((line, idx) => {
+    const isLast = idx === restLines.length - 1;
+    if (justify && !isLast) {
+      drawJustifiedLine(doc, line, leftX, y, maxWidth);
+    } else {
+      doc.text(line.trim(), leftX, y);
+    }
+    y += lineH;
+  });
+
+  return y;
+}
+
 function drawSignatureBlock(doc: jsPDF, app: LetterApplication, startY: number): void {
+  const pageWidth = doc.internal.pageSize.getWidth();
   const sig = SIGNATORIES[app.assignedSignatoryId] || SIGNATORIES.LURAH;
   const dateStr = formatIndonesianDate(app.createdAt);
-  const sigX = 108;
+  const sigX = pageWidth - 102;
   const indentX = sigX + 7;
-  const maxBottomY = sig.jabatanLine3 ? 236 : 241;
+  const maxBottomY = sig.jabatanLine3 ? 236 : 242;
   const y = Math.min(startY, maxBottomY);
 
   doc.setFont('helvetica', 'normal');
@@ -155,158 +239,324 @@ function drawSignatureBlock(doc: jsPDF, app: LetterApplication, startY: number):
 }
 
 function buildF09LandscapePdf(app: LetterApplication, nomor: string): jsPDF {
-  // Ukuran kertas F4 / Folio lanskap (330 mm x 215 mm)
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: [215, 330] });
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 8;
-  const colWidth = (pageWidth - margin * 2) / 3;
-  const boxTop = 17;
-  const boxHeight = pageHeight - 28; // 187 mm pada tinggi 215 mm
+  // Ukuran kertas F4 / Folio lanskap (330 mm x 215 mm) — khusus F.09, Times New Roman 12pt sesuai lampiran
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: [F4_LONG_MM, F4_SHORT_MM],
+  });
+  const pageWidth = F4_LONG_MM; // 330 mm
+  const pageHeight = F4_SHORT_MM; // 215 mm
+  const margin = 4;
+  const colWidth = (pageWidth - margin * 2) / 3; // ~107.33 mm per kolom
+  const boxTop = 10.5;
+  const boxHeight = pageHeight - 15; // 200 mm (bawah di 210.5 mm, sisa margin 4.5 mm)
+  const boxBottom = boxTop + boxHeight;
   const sig = SIGNATORIES[app.assignedSignatoryId] || SIGNATORIES.SEKLUR;
   const f = app.formData || {};
   const dateStr = formatIndonesianDate(app.createdAt);
+  const bodySize = 12;
+  // Pertahankan 10 spasi kosong nomor agenda di antara "/" pertama dan "/Kel.Mks/"
+  const f09Nomor = nomor.replace(/\/\s*Kel\.Mks\s*\//i, '/Kel.Mks/');
+
+  const almarhumAddr = getF09AlmarhumAlamatLines(
+    f.jenazahAlamat,
+    app.lingkungan,
+    app.rt,
+    app.rw
+  );
+  const pelaporAddr = getF09PelaporAlamatLines(
+    f,
+    app.lingkungan,
+    app.rt,
+    app.rw
+  );
+  const almarhumLine1 = formatF09Text(almarhumAddr.line1 || '-') || '-';
+  const almarhumLine2 = formatF09Text(almarhumAddr.line2);
+  const pelaporLine1 = formatF09Text(pelaporAddr.line1 || '-') || '-';
+  const pelaporLine2 = pelaporAddr.line2 ? formatF09Text(pelaporAddr.line2) : '';
+  const tempatWafatText = formatF09Text(f.tempatWafat) || '-';
+  const dimakamkanText = formatF09Text(f.dimakamkanDi) || '-';
 
   for (let col = 0; col < 3; col++) {
     const x = margin + col * colWidth;
     const centerX = x + colWidth / 2;
+    const boxLeft = x + 1.2;
+    const boxW = colWidth - 2.4; // ~104.93 mm
+    const innerLeft = boxLeft + 2.5;
+    const innerRight = boxLeft + boxW - 2.5;
+    const innerMaxW = innerRight - innerLeft; // ~99.93 mm
+    const colonX = innerLeft + 26.5;
+    const valueX = innerLeft + 29.5;
+    const valueMaxW = innerRight - valueX; // ~70.43 mm
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.5);
-    doc.text('UNTUK YANG BERSANGKUTAN', centerX, 14, { align: 'center' });
-
-    doc.setLineWidth(0.5);
-    doc.rect(x + 1, boxTop, colWidth - 2, boxHeight);
-
-    doc.setFontSize(10.5);
-    doc.text('KETERANGAN KEMATIAN', centerX, 24, { align: 'center' });
-    const titleW = doc.getTextWidth('KETERANGAN KEMATIAN');
-    doc.setLineWidth(0.35);
-    doc.line(centerX - titleW / 2, 25, centerX + titleW / 2, 25);
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
-    doc.text(`Nomor : ${nomor}`, centerX, 29, { align: 'center' });
-
-    doc.text('Yang bertanda tangan di bawah ini, menerangkan bahwa:', x + 4, 37);
-
-    const drawMiniRows = (rows: [string, string][], startY: number): number => {
-      let ry = startY;
-      for (const [label, val] of rows) {
-        doc.text(label, x + 4, ry);
-        doc.text(':', x + 28, ry);
-        const lines = (val || '-')
-          .split('\n')
-          .flatMap((seg) => doc.splitTextToSize(seg || '-', colWidth - 34));
-        doc.text(lines, x + 30.5, ry);
-        ry += Math.max(4.6, lines.length * 3.8 + 0.8);
-      }
-      return ry;
+    const drawLines = (lines: string[], lx: number, startY: number, lh: number, align?: 'right' | 'center'): number => {
+      lines.forEach((ln, idx) => {
+        if (align) {
+          doc.text(ln, lx, startY + idx * lh, { align });
+        } else {
+          doc.text(ln, lx, startY + idx * lh);
+        }
+      });
+      return startY + lines.length * lh;
     };
 
-    const almarhumAddr = getF09AlmarhumAlamatLines(
-      f.jenazahAlamat,
-      app.lingkungan,
-      app.rt,
-      app.rw
-    );
-    const pelaporAddr = getF09PelaporAlamatLines(
-      f,
-      app.lingkungan,
-      app.rt,
-      app.rw
-    );
+    const layoutColumn = (dryRun: boolean, lineH: number, secGap: number, sigGapPref: number): { afterClosingY: number; sigEndY: number } => {
+      if (!dryRun) {
+        doc.setFont('times', 'bold');
+        doc.setFontSize(bodySize);
+        doc.text('UNTUK YANG BERSANGKUTAN', centerX, 8.6, { align: 'center' });
 
-    let y = 43;
-    y = drawMiniRows(
-      [
-        ['Nama', f.jenazahNama || '-'],
-        ['NIK', f.jenazahNik || '-'],
-        ['TTL', f.jenazahTtl || '-'],
-        ['Jenis Kelamin', f.jenazahJk || '-'],
-        ['Agama', f.jenazahAgama || '-'],
-        ['Pekerjaan', f.jenazahPekerjaan || '-'],
-        ['Alamat', [almarhumAddr.line1, almarhumAddr.line2].filter(Boolean).join('\n')],
-      ],
-      y
-    );
+        doc.setDrawColor(0, 0, 0);
+        doc.setLineWidth(0.5);
+        doc.rect(boxLeft, boxTop, boxW, boxHeight);
 
-    doc.setFont('helvetica', 'bold');
-    doc.text('Telah meninggal dunia pada :', x + 4, y + 2);
-    doc.setFont('helvetica', 'normal');
-    y = drawMiniRows(
-      [
-        ['Hari/Tanggal', f.hariTanggalWafat || '-'],
-        ['Waktu', `Pukul ${f.waktuWafat || '-'} WIB`],
-        ['Di', f.tempatWafat || '-'],
-        ['Dikarenakan', f.penyebabWafat || '-'],
-        ['Dimakamkan', f.dimakamkanDi || '-'],
-      ],
-      y + 7
-    );
+        doc.setFont('times', 'bold');
+        doc.setFontSize(bodySize);
+        doc.text('KETERANGAN KEMATIAN', centerX, 17.5, { align: 'center' });
+        const titleW = doc.getTextWidth('KETERANGAN KEMATIAN');
+        doc.setLineWidth(0.35);
+        doc.line(centerX - titleW / 2, 18.4, centerX + titleW / 2, 18.4);
 
-    doc.setFont('helvetica', 'bold');
-    doc.text('Surat keterangan ini dibuat atas pelapor :', x + 4, y + 2);
-    doc.setFont('helvetica', 'normal');
-    y = drawMiniRows(
-      [
-        ['Nama', f.pelaporNama || '-'],
-        ['NIK', f.pelaporNik || '-'],
-        ['TTL', f.pelaporTtl || '-'],
-        ['Pekerjaan', f.pelaporPekerjaan || '-'],
-        ['Alamat', [pelaporAddr.line1, pelaporAddr.line2].filter(Boolean).join('\n')],
-      ],
-      y + 7
-    );
+        doc.setFont('times', 'normal');
+        doc.setFontSize(bodySize);
+        doc.text(`Nomor: ${f09Nomor}`, centerX, 22.8, { align: 'center' });
+      }
 
-    doc.text(`Hubungan pelapor dengan yang mati : ${f.hubunganPelapor || '-'}`, x + 4, y + 3, {
-      maxWidth: colWidth - 8,
-    });
-    doc.text('Surat keterangan ini dibuat atas dasar yang sebenarnya.', x + 4, y + 9, {
-      maxWidth: colWidth - 8,
-    });
+      doc.setFont('times', 'normal');
+      doc.setFontSize(bodySize);
+      let y = 31.2;
+      const introLines = doc.splitTextToSize(
+        'Yang bertanda tangan di bawah ini, menerangkan bahwa:',
+        innerMaxW
+      ) as string[];
+      if (!dryRun) drawLines(introLines, innerLeft, y, lineH);
+      y += introLines.length * lineH + secGap + 0.6;
 
-    const sigX = x + 31;
-    const indentX = sigX + 4;
-    const maxSigY = sig.jabatanLine3 ? boxTop + boxHeight - 41 : boxTop + boxHeight - 37;
-    const sy = Math.min(Math.max(y + 15, 152), maxSigY);
-    doc.text(`Mekarsari, ${dateStr}`, indentX, sy);
-    doc.text(sig.jabatanLine1, sigX, sy + 4.2);
-    doc.text(sig.jabatanLine2, indentX, sy + 8.4);
-    let miniNextY = sy + 12.6;
-    if (sig.jabatanLine3) {
-      doc.text(sig.jabatanLine3, indentX, miniNextY);
-      miniNextY += 4.2;
+      const miniRows = (rows: [string, string][], startY: number): number => {
+        let ry = startY;
+        doc.setFont('times', 'normal');
+        doc.setFontSize(bodySize);
+        for (const [label, val] of rows) {
+          const lines = (val || '-')
+            .split('\n')
+            .flatMap((seg) => doc.splitTextToSize(seg || '-', valueMaxW) as string[]);
+          if (!dryRun) {
+            doc.text(label, innerLeft, ry);
+            doc.text(':', colonX, ry);
+            drawLines(lines, valueX, ry, lineH);
+          }
+          ry += Math.max(1, lines.length) * lineH;
+        }
+        return ry;
+      };
+
+      // Bagian 1: Data Almarhum/Almarhumah (tanpa NIK, sesuai lampiran)
+      y = miniRows(
+        [
+          ['Nama', f.jenazahNama || '-'],
+          ['TTL', f.jenazahTtl || '-'],
+          ['Jenis Kelamin', f.jenazahJk || '-'],
+          ['Agama', f.jenazahAgama || '-'],
+          ['Pekerjaan', f.jenazahPekerjaan || '-'],
+          ['Alamat', [almarhumLine1, almarhumLine2].filter(Boolean).join('\n')],
+        ],
+        y
+      );
+      y += secGap;
+
+      // Bagian 2: Waktu & Tempat Meninggal
+      doc.setFont('times', 'normal');
+      if (!dryRun) doc.text('Telah meninggal dunia pada :', innerLeft, y);
+      y += lineH + Math.max(1.2, secGap * 0.75);
+      y = miniRows(
+        [
+          ['Hari/Tanggal', f.hariTanggalWafat || '-'],
+          ['Waktu', `Pukul ${f.waktuWafat || '-'} WIB`],
+          ['Di', tempatWafatText],
+          ['Dikarenakan', f.penyebabWafat || '-'],
+          ['Dimakamkan', dimakamkanText],
+        ],
+        y
+      );
+      y += secGap;
+
+      // Bagian 3: Data Pelapor
+      doc.setFont('times', 'normal');
+      if (!dryRun) doc.text('Surat keterangan ini dibuat atas pelapor :', innerLeft, y);
+      y += lineH + 0.6;
+      y = miniRows(
+        [
+          ['Nama', f.pelaporNama || '-'],
+          ['NIK', f.pelaporNik || '-'],
+          ['TTL', f.pelaporTtl || '-'],
+          ['Pekerjaan', f.pelaporPekerjaan || '-'],
+          ['Alamat', [pelaporLine1, pelaporLine2].filter(Boolean).join('\n')],
+        ],
+        y
+      );
+      y += secGap + 0.4;
+
+      // Hubungan pelapor & penutup
+      const relPrefix = 'Hubungan pelapor dengan yang mati : ';
+      const relVal = f.hubunganPelapor || '-';
+      doc.setFont('times', 'normal');
+      doc.setFontSize(bodySize);
+      const prefixW = doc.getTextWidth(relPrefix);
+      doc.setFont('times', 'bold');
+      const relValW = doc.getTextWidth(relVal);
+      const fitsSameLine = prefixW + relValW <= innerMaxW;
+      if (fitsSameLine) {
+        if (!dryRun) {
+          doc.setFont('times', 'normal');
+          doc.text(relPrefix, innerLeft, y);
+          doc.setFont('times', 'bold');
+          doc.text(relVal, innerLeft + prefixW, y);
+        }
+        y += lineH;
+      } else {
+        const relLines = doc.splitTextToSize(relVal, innerMaxW) as string[];
+        if (!dryRun) {
+          doc.setFont('times', 'normal');
+          doc.text(relPrefix, innerLeft, y);
+          doc.setFont('times', 'bold');
+          drawLines(relLines, innerLeft, y + lineH, lineH);
+        }
+        y += lineH + relLines.length * lineH;
+      }
+
+      doc.setFont('times', 'normal');
+      const closingLines = doc.splitTextToSize(
+        'Surat keterangan ini dibuat atas dasar yang sebenarnya.',
+        innerMaxW
+      ) as string[];
+      if (!dryRun) drawLines(closingLines, innerLeft, y, lineH);
+      const afterClosingY = y + closingLines.length * lineH;
+
+      // Blok tanda tangan: TIDAK PERNAH menimpa kalimat penutup!
+      const sigX = innerLeft + 13;
+      const indentX = innerLeft + 21;
+      const sigStep = Math.min(4.85, lineH);
+      const sigMaxW = innerRight - indentX; // ~78.93 mm
+      const sigFixedH = (sig.jabatanLine3 ? sigStep * 4 : sigStep * 3) + sigStep;
+      const bottomLimit = boxBottom - 3.5;
+      const minSigStart = afterClosingY + 3.8;
+      const preferredStart = bottomLimit - (sigFixedH + sigGapPref);
+
+      let sy: number;
+      let sigGap: number;
+      if (minSigStart <= preferredStart) {
+        sy = preferredStart;
+        sigGap = sigGapPref;
+      } else {
+        sy = minSigStart;
+        sigGap = Math.max(8, bottomLimit - sy - sigFixedH);
+      }
+      const sigEndY = sy + sigFixedH + sigGap;
+
+      if (!dryRun) {
+        doc.setFont('times', 'normal');
+        doc.setFontSize(bodySize);
+        doc.text(`Mekarsari, ${dateStr}`, indentX, sy);
+        doc.text(sig.jabatanLine1, sigX, sy + sigStep);
+        doc.text(sig.jabatanLine2, indentX, sy + sigStep * 2);
+        let miniNextY = sy + sigStep * 3;
+        if (sig.jabatanLine3) {
+          doc.text(sig.jabatanLine3, indentX, miniNextY);
+          miniNextY += sigStep;
+        }
+        const miniNameY = miniNextY + sigGap;
+        doc.setFont('times', 'bold');
+        doc.text(sig.name, indentX, miniNameY, { maxWidth: sigMaxW });
+        const miniNameW = Math.min(doc.getTextWidth(sig.name), sigMaxW);
+        doc.setLineWidth(0.35);
+        doc.line(indentX, miniNameY + 0.9, indentX + miniNameW, miniNameY + 0.9);
+        doc.setFont('times', 'normal');
+        doc.text(sig.nip, indentX, miniNameY + sigStep);
+      }
+
+      return { afterClosingY, sigEndY };
+    };
+
+    // Pilih jarak vertikal terbaik agar 100% muat tanpa tumpang tindih walau alamat/data panjang
+    const defaultSigGap = sig.jabatanLine3 ? 12 : 16;
+    const presets: [number, number, number][] = [
+      [4.95, 3.0, defaultSigGap],
+      [4.75, 2.4, Math.min(defaultSigGap, 11)],
+      [4.55, 1.9, 9.5],
+      [4.35, 1.4, 8.5],
+      [4.2, 1.0, 8],
+    ];
+    let chosen = presets[presets.length - 1];
+    for (const preset of presets) {
+      const m = layoutColumn(true, preset[0], preset[1], preset[2]);
+      if (m.sigEndY <= boxBottom - 3.2) {
+        chosen = preset;
+        break;
+      }
     }
-    const miniNameY = miniNextY + 15;
-    doc.setFont('helvetica', 'bold');
-    doc.text(sig.name, indentX, miniNameY, { maxWidth: colWidth - 38 });
-    const miniNameW = Math.min(doc.getTextWidth(sig.name), colWidth - 38);
-    doc.setLineWidth(0.35);
-    doc.line(indentX, miniNameY + 0.9, indentX + miniNameW, miniNameY + 0.9);
-    doc.setFont('helvetica', 'normal');
-    doc.text(sig.nip, indentX, miniNameY + 5);
+    layoutColumn(false, chosen[0], chosen[1], chosen[2]);
   }
   return doc;
 }
 
+function applyExactPrintViewerPreferences(pdfDoc: PDFDocument): void {
+  const viewerPrefs = pdfDoc.context.obj({
+    PrintScaling: PDFName.of('None'),
+    PickTrayByPDFSize: PDFBool.True,
+  });
+  pdfDoc.catalog.set(PDFName.of('ViewerPreferences'), viewerPrefs);
+}
+
+async function finalizeOfficialPdf(
+  rawBytes: Uint8Array,
+  title: string,
+  paper: 'a4-portrait' | 'f4-landscape'
+): Promise<Uint8Array> {
+  const pdfDoc = await PDFDocument.load(rawBytes);
+  const widthPt = paper === 'f4-landscape' ? F4_LONG_PT : A4_SHORT_PT;
+  const heightPt = paper === 'f4-landscape' ? F4_SHORT_PT : A4_LONG_PT;
+  for (const page of pdfDoc.getPages()) {
+    page.setMediaBox(0, 0, widthPt, heightPt);
+    page.setCropBox(0, 0, widthPt, heightPt);
+    page.setRotation(degrees(0));
+  }
+  pdfDoc.setTitle(title);
+  pdfDoc.setAuthor('LANTERA Kelurahan Mekarsari');
+  applyExactPrintViewerPreferences(pdfDoc);
+  return pdfDoc.save();
+}
+
 export async function generateOfficialLetterPdfBytes(app: LetterApplication): Promise<Uint8Array> {
-  const nomor = getLetterNumber(app.letterCode, app.sequenceNumber, app.createdAt, app.f13SubType);
+  const nomor = getLetterNumber(
+    app.letterCode,
+    app.sequenceNumber,
+    app.createdAt,
+    app.f13SubType
+  ).replace(/\u00A0/g, ' ');
 
   if (app.letterCode === 'F.09') {
     const landscapeDoc = buildF09LandscapePdf(app, nomor);
-    return new Uint8Array(landscapeDoc.output('arraybuffer'));
+    return finalizeOfficialPdf(
+      new Uint8Array(landscapeDoc.output('arraybuffer')),
+      `F.09 - SURAT KETERANGAN KEMATIAN - ${app.applicantName}`,
+      'f4-landscape'
+    );
   }
 
   if (app.letterCode === 'F.07') {
-    const f7Doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const f7Doc = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: [A4_SHORT_MM, A4_LONG_MM],
+    });
     const f7Logo = await loadLogoDataUrl();
     const sig = SIGNATORIES[app.assignedSignatoryId] || SIGNATORIES.LURAH;
     const f7f = app.formData || {};
     const leftM = 14;
-    const rightM = 196;
-    const textW = rightM - leftM;
-    let fy = drawKopSurat(f7Doc, f7Logo, { kopLeft: 12, kopRight: 198, logoX: 14 });
+    const rightM = A4_SHORT_MM - 14; // 196 mm
+    const textW = rightM - leftM; // 182 mm
+    let fy = drawKopSurat(f7Doc, f7Logo, { kopLeft: 12, kopRight: A4_SHORT_MM - 12, logoX: 14 });
 
     f7Doc.setFont('helvetica', 'normal');
     f7Doc.setFontSize(11);
@@ -362,7 +612,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
         '-',
       m.ttl || '-',
       m.alamat && m.alamat.trim() ? m.alamat.trim() : defaultAddr,
-      m.ket || 'Baru / Tidak Aktif',
+      m.ket || 'Baru',
     ]);
     autoTable(f7Doc, {
       startY: fy,
@@ -377,11 +627,11 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
                 f7f.nik || app.applicantNik || '-',
                 f7f.ttl || '-',
                 defaultAddr,
-                'Baru / Tidak Aktif',
+                'Baru',
               ],
             ],
       theme: 'grid',
-      margin: { left: leftM, right: 210 - rightM },
+      margin: { left: leftM, right: A4_SHORT_MM - rightM },
       styles: {
         font: 'helvetica',
         fontSize: 9,
@@ -401,10 +651,10 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
       columnStyles: {
         0: { halign: 'center', cellWidth: 9 },
         1: { cellWidth: 36 },
-        2: { halign: 'center', cellWidth: 35, fontSize: 8.8 },
+        2: { halign: 'center', cellWidth: 36, fontSize: 8.6 },
         3: { cellWidth: 34 },
         4: { cellWidth: 42 },
-        5: { halign: 'center', cellWidth: 26 },
+        5: { halign: 'center', cellWidth: 25 },
       },
     });
     fy = ((f7Doc as any).lastAutoTable?.finalY || fy + 30) + 6;
@@ -428,9 +678,9 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     f7Doc.text(closingF7, leftM, fy, { maxWidth: textW, align: 'justify' });
     fy += f7Doc.splitTextToSize(closingF7, textW).length * 5.2 + 7;
 
-    const sigX = 113;
+    const sigX = 114;
     const indentX = sigX + 7;
-    const sy = Math.min(fy, sig.jabatanLine3 ? 212 : 218);
+    const sy = Math.min(fy, sig.jabatanLine3 ? 226 : 232);
     f7Doc.setFontSize(11);
     f7Doc.text(sig.jabatanLine1, sigX, sy);
     f7Doc.text(sig.jabatanLine2, indentX, sy + 5.5);
@@ -448,7 +698,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     f7Doc.setFont('helvetica', 'normal');
     f7Doc.text(sig.nip, indentX, f7NameY + 5.8);
 
-    const ty = Math.min(f7NameY + 15, 268);
+    const ty = Math.min(f7NameY + 12, 276);
     f7Doc.setFontSize(10.5);
     f7Doc.text('Tembusan:', leftM, ty);
     const tembW = f7Doc.getTextWidth('Tembusan:');
@@ -457,37 +707,49 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     f7Doc.text('1. Yth. Camat Banjar (sebagai laporan)', leftM + 4, ty + 5.2);
     f7Doc.text('2. Arsip', leftM + 4, ty + 10.2);
 
-    return new Uint8Array(f7Doc.output('arraybuffer'));
+    return finalizeOfficialPdf(
+      new Uint8Array(f7Doc.output('arraybuffer')),
+      `F.07 - SURAT PENGANTAR PBI JKN - ${app.applicantName}`,
+      'a4-portrait'
+    );
   }
 
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: [A4_SHORT_MM, A4_LONG_MM],
+  });
   const logo = await loadLogoDataUrl();
   const def = LETTER_MAP[app.letterCode];
   const f = app.formData || {};
   const fullAddress = getFullAddress(f.alamatDetail, app.lingkungan, app.rt, app.rw, false);
+  const pageCenterX = A4_SHORT_MM / 2; // 105 mm
 
   let y = drawKopSurat(doc, logo);
   y = drawTitle(doc, def.documentTitle, nomor, y);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(12);
+  doc.setLineHeightFactor(1.45);
+  const leftMargin = app.letterCode === 'F.11' ? 20 : 18;
+  const textWidth = A4_SHORT_MM - leftMargin * 2;
   const intro =
     app.letterCode === 'F.11' || app.letterCode === 'F.20'
       ? 'Yang bertanda tangan di bawah ini, Lurah Mekarsari Kecamatan Banjar Kota Banjar, menerangkan seseorang :'
       : app.letterCode === 'F.22'
       ? 'Yang bertanda tangan di bawah ini Lurah Mekarsari Kecamatan Banjar Kota Banjar, menerangkan dengan sebenarnya bahwa :'
       : 'Yang bertanda tangan di bawah ini, Lurah Mekarsari Kecamatan Banjar Kota Banjar, menerangkan bahwa :';
-  const introLines = doc.splitTextToSize(intro, 174);
-  doc.text(introLines, 18, y);
-  y += introLines.length * 5.8 + 4;
 
-  const textWidth = 174;
-  const writeJustified = (text: string, gapAfter = 5.5) => {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(12);
-    doc.text(text, 18, y, { maxWidth: textWidth, align: 'justify' });
-    const lines = doc.splitTextToSize(text, textWidth);
-    y += lines.length * 5.7 + gapAfter;
+  if (app.letterCode === 'F.11') {
+    y = drawIndentedParagraph(doc, intro, leftMargin, y, textWidth, 12, 1.45, true) + 3.5;
+  } else {
+    const introLines = doc.splitTextToSize(intro, textWidth);
+    doc.text(introLines, leftMargin, y);
+    y += introLines.length * (12 * 0.352778 * 1.45) + 3.5;
+  }
+
+  const writeJustified = (text: string, gapAfter = 4, indentMm = 0) => {
+    y = drawIndentedParagraph(doc, text, leftMargin, y, textWidth, indentMm, 1.45, true) + gapAfter;
   };
 
   if (app.letterCode === 'F.11') {
@@ -504,17 +766,54 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
         ['Alamat', `${asal.line1}\n${asal.line2}`],
         ['Alamat Domisili', `${fullAddress}\n${KELURAHAN_INFO.wilayahSuffix}.`],
       ],
-      y
+      y,
+      leftMargin + 8,
+      leftMargin + 56,
+      A4_SHORT_MM - leftMargin - (leftMargin + 60)
     );
-    y += 4;
-    writeJustified(
-      `        Bahwa orang tersebut menurut keterangan dari Ketua RT/RW setempat, benar saat ini tinggal/berdomisili di ${fullAddress} ${KELURAHAN_INFO.wilayahSuffix}.`
-    );
-    writeJustified('        Surat keterangan ini akan dipergunakan untuk keperluan :');
+    y += 3;
+    y =
+      drawIndentedParagraph(
+        doc,
+        `Bahwa orang tersebut menurut keterangan dari Ketua RT/RW setempat, benar saat ini tinggal/berdomisili di ${fullAddress} ${KELURAHAN_INFO.wilayahSuffix}.`,
+        leftMargin,
+        y,
+        textWidth,
+        12,
+        1.45,
+        true
+      ) + 3.5;
+    y =
+      drawIndentedParagraph(
+        doc,
+        'Surat keterangan ini akan dipergunakan untuk keperluan :',
+        leftMargin,
+        y,
+        textWidth,
+        12,
+        1.45,
+        false
+      ) + 2;
     doc.setFont('helvetica', 'bold');
-    doc.text(`" ${f.keperluan || def.defaultKeperluan} "`, 105, y, { align: 'center', maxWidth: 168 });
-    y += 10;
-    writeJustified('        Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.');
+    doc.setFontSize(12);
+    doc.setLineHeightFactor(1.45);
+    const kepLines = doc.splitTextToSize(
+      `" ${f.keperluan || def.defaultKeperluan} "`,
+      textWidth - 4
+    ) as string[];
+    doc.text(kepLines, pageCenterX, y, { align: 'center' });
+    y += kepLines.length * (12 * 0.352778 * 1.45) + 3;
+    y =
+      drawIndentedParagraph(
+        doc,
+        'Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.',
+        leftMargin,
+        y,
+        textWidth,
+        12,
+        1.45,
+        true
+      ) + 4;
   } else if (app.letterCode === 'F.13') {
     const sub = app.f13SubType || 'PT';
     const rows: [string, string][] = [];
@@ -546,7 +845,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     );
     writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :');
     doc.setFont('helvetica', 'bold');
-    doc.text(`" ${f.keperluan || def.defaultKeperluan} "`, 105, y, { align: 'center', maxWidth: 168 });
+    doc.text(`" ${f.keperluan || def.defaultKeperluan} "`, pageCenterX, y, { align: 'center', maxWidth: 172 });
     y += 10;
     writeJustified('Demikian, surat keterangan ini kami buat dengan sebenarnya untuk dapat dipergunakan sebagaimana mestinya.');
   } else if (app.letterCode === 'F.22') {
@@ -581,7 +880,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     y += 3;
     writeJustified('Surat keterangan ini dipergunakan untuk :');
     doc.setFont('helvetica', 'bold');
-    doc.text(`" ${f.keperluan || def.defaultKeperluan} "`, 105, y, { align: 'center', maxWidth: 168 });
+    doc.text(`" ${f.keperluan || def.defaultKeperluan} "`, pageCenterX, y, { align: 'center', maxWidth: 172 });
     y += 10;
     writeJustified('Demikian Surat Keterangan ini kami buat untuk dipergunakan sebagaimana mestinya.');
   } else if (app.letterCode === 'F.23') {
@@ -605,7 +904,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     );
     writeJustified('Surat keterangan ini akan dipergunakan untuk :');
     doc.setFont('helvetica', 'bold');
-    doc.text(`" ${f.keperluan || def.defaultKeperluan} "`, 105, y, { align: 'center', maxWidth: 168 });
+    doc.text(`" ${f.keperluan || def.defaultKeperluan} "`, pageCenterX, y, { align: 'center', maxWidth: 172 });
     y += 10;
     writeJustified('Demikian surat keterangan ini kami buat untuk dapat dipergunakan sebagaimana mestinya.');
   } else if (app.letterCode === 'F.24') {
@@ -624,13 +923,15 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     );
     y += 4;
     writeJustified(
-      `Benar yang bersangkutan adalah penduduk/warga sesuai alamat di atas, serta berdasarkan keterangan dari Ketua RT/RW setempat dan keterangan dari yang bersangkutan mempunyai usaha di bidang : "${f.bidangUsaha || '-'}".`
+      `Benar yang bersangkutan adalah penduduk/warga sesuai alamat di atas, serta berdasarkan keterangan dari Ketua RT/RW setempat dan keterangan dari yang bersangkutan mempunyai usaha di bidang : "${f.bidangUsaha || '-'}".`,
+      4,
+      8.5
     );
-    writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :');
+    writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :', 2, 8.5);
     doc.setFont('helvetica', 'bold');
-    doc.text(`" ${f.keperluan || def.defaultKeperluan} "`, 105, y, { align: 'center', maxWidth: 168 });
+    doc.text(`" ${f.keperluan || def.defaultKeperluan} "`, pageCenterX, y, { align: 'center', maxWidth: 172 });
     y += 10;
-    writeJustified('Demikian, surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.');
+    writeJustified('Demikian, surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.', 4, 8.5);
   } else if (app.letterCode === 'F.20') {
     y = drawKeyValueRows(
       doc,
@@ -647,13 +948,15 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     );
     y += 4;
     writeJustified(
-      `Benar yang bersangkutan adalah penduduk/warga sesuai alamat di atas, serta berdasarkan keterangan dari Ketua RT/RW setempat dan keterangan dari yang bersangkutan, orang tersebut berstatus ${f.statusJandaDuda || 'Janda/Duda'}.`
+      `Benar yang bersangkutan adalah penduduk/warga sesuai alamat di atas, serta berdasarkan keterangan dari Ketua RT/RW setempat dan keterangan dari yang bersangkutan, orang tersebut berstatus ${f.statusJandaDuda || 'Janda/Duda'}.`,
+      4,
+      8.5
     );
-    writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :');
+    writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :', 2, 8.5);
     doc.setFont('helvetica', 'bold');
-    doc.text(`" ${f.keperluan || def.defaultKeperluan} "`, 105, y, { align: 'center', maxWidth: 168 });
+    doc.text(`" ${f.keperluan || def.defaultKeperluan} "`, pageCenterX, y, { align: 'center', maxWidth: 172 });
     y += 10;
-    writeJustified('Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.');
+    writeJustified('Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.', 4, 8.5);
   } else if (app.letterCode === 'F.28') {
     y = drawKeyValueRows(
       doc,
@@ -671,13 +974,15 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     );
     y += 4;
     writeJustified(
-      `Benar bahwa usaha "${f.namaUsaha || '-'}" milik yang bersangkutan tersebut di atas berdasarkan keterangan Ketua RT/RW setempat berdomisili di ${f.alamatUsaha || fullAddress} ${KELURAHAN_INFO.wilayahSuffix}.`
+      `Benar bahwa usaha "${f.namaUsaha || '-'}" milik yang bersangkutan tersebut di atas berdasarkan keterangan Ketua RT/RW setempat berdomisili di ${f.alamatUsaha || fullAddress} ${KELURAHAN_INFO.wilayahSuffix}.`,
+      4,
+      8.5
     );
-    writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :');
+    writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :', 2, 8.5);
     doc.setFont('helvetica', 'bold');
-    doc.text(`" ${f.keperluan || def.defaultKeperluan} "`, 105, y, { align: 'center', maxWidth: 168 });
+    doc.text(`" ${f.keperluan || def.defaultKeperluan} "`, pageCenterX, y, { align: 'center', maxWidth: 172 });
     y += 10;
-    writeJustified('Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.');
+    writeJustified('Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.', 4, 8.5);
   } else {
     // F.19, F.27, F.38
     const rows: [string, string][] =
@@ -711,16 +1016,20 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     } else if (app.letterCode === 'F.38') {
       bodyStatement = `Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut pernyataan dari yang bersangkutan serta keterangan dari Ketua RT/RW setempat benar orang tersebut di atas Belum Bekerja.`;
     }
-    writeJustified(bodyStatement);
-    writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :');
+    writeJustified(bodyStatement, 4, 8.5);
+    writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :', 2, 8.5);
     doc.setFont('helvetica', 'bold');
-    doc.text(`" ${f.keperluan || def.defaultKeperluan} "`, 105, y, { align: 'center', maxWidth: 168 });
+    doc.text(`" ${f.keperluan || def.defaultKeperluan} "`, pageCenterX, y, { align: 'center', maxWidth: 172 });
     y += 10;
-    writeJustified('Demikian surat keterangan ini dibuat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.');
+    writeJustified('Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.', 4, 8.5);
   }
 
   drawSignatureBlock(doc, app, y + 6);
-  return new Uint8Array(doc.output('arraybuffer'));
+  return finalizeOfficialPdf(
+    new Uint8Array(doc.output('arraybuffer')),
+    `${app.letterCode} - ${app.letterTitle} - ${app.applicantName}`,
+    'a4-portrait'
+  );
 }
 
 // Order attachments per user spec: Pengantar RT/RW, E-KTP, KK, Optional
@@ -765,21 +1074,23 @@ export async function generateMergedArchivePdf(app: LetterApplication): Promise<
           att.mimeType === 'image/png'
             ? await merged.embedPng(bytes)
             : await merged.embedJpg(bytes);
-        // Place on clean A4 portrait page with margin
-        const a4Width = 595.28;
-        const a4Height = 841.89;
+        // Place on clean A4 portrait page (210mm x 297mm) with margin
+        const pageW = A4_SHORT_PT;
+        const pageH = A4_LONG_PT;
         const margin = 36;
-        const maxW = a4Width - margin * 2;
-        const maxH = a4Height - margin * 2 - 24;
+        const maxW = pageW - margin * 2;
+        const maxH = pageH - margin * 2 - 24;
         const dims = embeddedImg.scale(1);
         const scale = Math.min(maxW / dims.width, maxH / dims.height, 1);
         const drawW = dims.width * scale;
         const drawH = dims.height * scale;
 
-        const page = merged.addPage([a4Width, a4Height]);
+        const page = merged.addPage([pageW, pageH]);
+        page.setMediaBox(0, 0, pageW, pageH);
+        page.setCropBox(0, 0, pageW, pageH);
         page.drawImage(embeddedImg, {
-          x: (a4Width - drawW) / 2,
-          y: (a4Height - drawH) / 2,
+          x: (pageW - drawW) / 2,
+          y: (pageH - drawH) / 2,
           width: drawW,
           height: drawH,
         });
@@ -789,6 +1100,7 @@ export async function generateMergedArchivePdf(app: LetterApplication): Promise<
     }
   }
 
+  applyExactPrintViewerPreferences(merged);
   return merged.save();
 }
 

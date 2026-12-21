@@ -454,7 +454,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-8 max-w-[1400px] w-full mx-auto space-y-6">
+        <main className="flex-1 p-4 sm:p-8 max-w-[1400px] w-full mx-auto space-y-6 no-print">
           {dataError && (
             <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 no-print">
               {dataError}

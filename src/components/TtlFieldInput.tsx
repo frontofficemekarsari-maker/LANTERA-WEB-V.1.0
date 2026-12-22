@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { TempatLahirInput } from './TempatLahirInput';
 
 const MONTHS_ID = [
   'Januari',
@@ -229,12 +230,14 @@ export const TtlFieldInput: React.FC<TtlFieldInputProps> = ({
   const selectedParsed = parseIsoDate(isoDate);
   const formattedDisplay = formatIsoToIndonesian(isoDate);
 
-  // Strip prefix "Tempat / Tgl. Lahir" if label specifies subject (e.g. Jenazah, Pelapor, Orang Tua, Anak)
+  // Strip prefix "Tempat / Tgl. Lahir" or "Tempat & Tanggal Lahir" while preserving subject suffix (e.g. Jenazah, Pelapor, Orang Tua, Anak)
   const suffix = label
-    ? label.replace(/^Tempat\s*\/?\s*Tgl\.?\s*Lahir\s*/i, '').trim()
+    ? label.replace(/^Tempat\s*(?:\/|&|dan)?\s*(?:Tgl\.?|Tanggal)\s*Lahir\s*/i, '').trim()
     : '';
   const placeLabel = suffix ? `Tempat Lahir ${suffix}` : 'Tempat Lahir';
-  const dateLabel = suffix ? `Tanggal Lahir ${suffix}` : 'Tanggal Lahir';
+  const dateLabel = suffix
+    ? `Tanggal Bulan dan Tahun Lahir ${suffix}`
+    : 'Tanggal Bulan dan Tahun Lahir';
 
   const inputSizeClass = compact
     ? 'px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md'
@@ -244,18 +247,12 @@ export const TtlFieldInput: React.FC<TtlFieldInputProps> = ({
     <div ref={wrapperRef} className={compact ? 'grid grid-cols-1 sm:grid-cols-2 gap-2' : 'grid grid-cols-1 sm:grid-cols-2 gap-4'}>
       {/* Kolom 1: Tempat Lahir */}
       <div>
-        {!compact && (
-          <label className="block text-xs font-semibold text-slate-700 mb-1">
-            {placeLabel} {required ? '*' : ''}
-          </label>
-        )}
-        <input
-          type="text"
-          required={required}
+        <TempatLahirInput
+          label={compact ? undefined : placeLabel}
           value={place}
-          placeholder="Contoh: Banjar"
-          onChange={(e) => emitChange(e.target.value, isoDate)}
-          className={`w-full ${inputSizeClass} focus:outline-none focus:ring-2 focus:ring-blue-600`}
+          required={required}
+          compact={compact}
+          onChange={(nextPlace) => emitChange(nextPlace, isoDate)}
         />
       </div>
 

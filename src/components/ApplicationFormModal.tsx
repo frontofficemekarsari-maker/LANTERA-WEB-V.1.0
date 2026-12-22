@@ -26,6 +26,7 @@ import { DocumentPreviewModal } from './DocumentPreviewModal';
 import { DocumentScannerModal } from './DocumentScannerModal';
 import { DayDateFieldInput, parseDayDateValue } from './DayDateFieldInput';
 import { F11AlamatKtpFields } from './F11AlamatKtpFields';
+import { JenisPekerjaanInput } from './JenisPekerjaanInput';
 import { parseTtlValue, TtlFieldInput } from './TtlFieldInput';
 import type {
   AttachmentCategory,
@@ -121,13 +122,15 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
           ket:
             editingApp.formData?.ket === 'Tidak Aktif' || firstMember?.ket === 'Tidak Aktif'
               ? 'Tidak Aktif'
-              : 'Baru',
+              : editingApp.formData?.ket === 'Baru' || firstMember?.ket === 'Baru'
+              ? 'Baru'
+              : '',
         };
       }
       return { ...editingApp.formData };
     }
     const def = LETTER_MAP['F.07'];
-    const initial: Record<string, string> = { ket: 'Baru' };
+    const initial: Record<string, string> = { ket: '' };
     for (const f of def.fields) {
       if (f.defaultValue) initial[f.key] = f.defaultValue;
     }
@@ -138,13 +141,13 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     if (editingApp?.letterCode === 'F.07') {
       return (editingApp.familyMembers || []).slice(1).map((m) => ({
         ...m,
-        ket: m.ket === 'Tidak Aktif' ? 'Tidak Aktif' : 'Baru',
+        ket: m.ket === 'Tidak Aktif' ? 'Tidak Aktif' : m.ket === 'Baru' ? 'Baru' : '',
       }));
     }
     if (editingApp?.familyMembers && editingApp.familyMembers.length > 0) {
       return editingApp.familyMembers.map((m) => ({
         ...m,
-        ket: m.ket === 'Tidak Aktif' ? 'Tidak Aktif' : 'Baru',
+        ket: m.ket === 'Tidak Aktif' ? 'Tidak Aktif' : m.ket === 'Baru' ? 'Baru' : '',
       }));
     }
     return [];
@@ -379,7 +382,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     setUsahaSameAddr(false);
     const def = LETTER_MAP[nextCode];
     setAssignedSignatoryId(def.defaultSignatoryId);
-    const initial: Record<string, string> = nextCode === 'F.07' ? { ket: 'Baru' } : {};
+    const initial: Record<string, string> = nextCode === 'F.07' ? { ket: '' } : {};
     for (const f of def.fields) {
       if (f.defaultValue) initial[f.key] = f.defaultValue;
     }
@@ -753,8 +756,8 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     }
 
     const effectiveName = (applicantName || formData.nama || formData.pelaporNama || formData.namaEntitas || '').trim();
-    if (!effectiveName || !applicantPhone.trim()) {
-      setError('Nama pemohon dan nomor WhatsApp aktif wajib diisi.');
+    if (!effectiveName) {
+      setError('Nama pemohon wajib diisi.');
       return;
     }
 
@@ -816,9 +819,20 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     }
 
     if (letterCode === 'F.07') {
+      if (formData.ket !== 'Baru' && formData.ket !== 'Tidak Aktif') {
+        setError('Mohon pilih Keterangan (Baru atau Tidak Aktif) pada data pemohon.');
+        return;
+      }
       const parsedApplicantTtl = parseTtlValue(formData.ttl || '');
       if (!parsedApplicantTtl.place || !parsedApplicantTtl.isoDate) {
         setError('Mohon lengkapi Tempat Lahir dan Pilih Tanggal Lahir pada data pemohon.');
+        return;
+      }
+      const invalidMember = familyMembers.find(
+        (m) => m.nama.trim() && m.ket !== 'Baru' && m.ket !== 'Tidak Aktif'
+      );
+      if (invalidMember) {
+        setError('Mohon pilih Keterangan (Baru atau Tidak Aktif) untuk setiap anggota keluarga.');
         return;
       }
     }
@@ -838,7 +852,8 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
 
     setSubmitting(true);
     try {
-      const applicantKet = formData.ket === 'Tidak Aktif' ? 'Tidak Aktif' : 'Baru';
+      const applicantKet =
+        formData.ket === 'Tidak Aktif' ? 'Tidak Aktif' : formData.ket === 'Baru' ? 'Baru' : '';
       const resolvedNik = (applicantNik.trim() || formData.nik || '').trim();
       const baseFormData: Record<string, string> =
         letterCode === 'F.07'
@@ -900,7 +915,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
               .map((m) => ({
                 ...m,
                 alamat: syncedAlamat,
-                ket: m.ket === 'Tidak Aktif' ? 'Tidak Aktif' : 'Baru',
+                ket: m.ket === 'Tidak Aktif' ? 'Tidak Aktif' : m.ket === 'Baru' ? 'Baru' : '',
               })),
           ]
         : undefined;
@@ -1076,13 +1091,18 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
-              <div className="sm:col-span-2">
+              <div
+                className={
+                  F11_STYLE_CODES.includes(letterCode) || GROUP_A_CODES.includes(letterCode)
+                    ? 'sm:col-span-1'
+                    : 'sm:col-span-2'
+                }
+              >
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Nomor WhatsApp Aktif (untuk notifikasi) *
+                  Nomor WhatsApp <span className="font-normal text-slate-400">(Opsional)</span>
                 </label>
                 <input
                   type="tel"
-                  required
                   value={applicantPhone}
                   onChange={(e) => setApplicantPhone(e.target.value)}
                   placeholder="08xxxxxxxxxx"
@@ -1111,16 +1131,11 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Pekerjaan Pelapor *
-                      </label>
-                      <input
-                        type="text"
+                      <JenisPekerjaanInput
+                        label="Pekerjaan Pelapor"
                         required
                         value={formData.pelaporPekerjaan || ''}
-                        onChange={(e) => handleFieldChange('pelaporPekerjaan', e.target.value)}
-                        placeholder="Contoh: Wiraswasta / Karyawan Swasta"
-                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        onChange={(val) => handleFieldChange('pelaporPekerjaan', val)}
                       />
                     </div>
                     <div>
@@ -1273,12 +1288,19 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                     </label>
                     <select
                       required
-                      value={formData.ket === 'Tidak Aktif' ? 'Tidak Aktif' : 'Baru'}
+                      value={formData.ket || ''}
                       onChange={(e) => handleFieldChange('ket', e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      className={`w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                        formData.ket ? 'text-slate-900' : 'text-slate-400'
+                      }`}
                     >
-                      <option value="Baru">Baru</option>
-                      <option value="Tidak Aktif">Tidak Aktif</option>
+                      <option value="">Baru / Tidak Aktif</option>
+                      <option value="Baru" className="text-slate-900">
+                        Baru
+                      </option>
+                      <option value="Tidak Aktif" className="text-slate-900">
+                        Tidak Aktif
+                      </option>
                     </select>
                   </div>
                   <div className="sm:col-span-2 lg:col-span-4">
@@ -1292,7 +1314,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                 </>
               )}
               {(F11_STYLE_CODES.includes(letterCode) || GROUP_A_CODES.includes(letterCode)) && (
-                <div className="sm:col-span-2">
+                <div className="sm:col-span-1">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     {letterCode === 'F.28' ? 'NIK Pemilik *' : 'NIK *'}
                   </label>
@@ -1377,16 +1399,11 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Pekerjaan Orang Tua *
-                    </label>
-                    <input
-                      type="text"
+                    <JenisPekerjaanInput
+                      label="Pekerjaan Orang Tua"
                       required
                       value={formData.pekerjaan || ''}
-                      onChange={(e) => handleFieldChange('pekerjaan', e.target.value)}
-                      placeholder="Contoh: Wiraswasta / Buruh Harian"
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      onChange={(val) => handleFieldChange('pekerjaan', val)}
                     />
                   </div>
                 </>
@@ -1475,7 +1492,21 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
               )}
               {/* Kolom isian surat digabung langsung ke Identitas & Kontak Pemohon (kecuali F.22 yang dipisah Data Anak) */}
               {letterCode !== 'F.07' && letterCode !== 'F.22' && (
-                <div className="sm:col-span-2 lg:col-span-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="sm:col-span-2 lg:col-span-4 grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 mt-1 border-t border-slate-200">
+                  {letterCode === 'F.09' && (
+                    <div className="sm:col-span-2">
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Data Almarhum / Almarhumah
+                      </h3>
+                    </div>
+                  )}
+                  {letterCode !== 'F.09' && (
+                    <div className="sm:col-span-2">
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Rincian Data Surat ({letterCode})
+                      </h3>
+                    </div>
+                  )}
                   {visibleFields.map((field) => {
                 if (
                   letterCode === 'F.09' &&
@@ -1615,15 +1646,22 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                 }
                 if (letterCode === 'F.09' && field.key === 'hariTanggalWafat') {
                   return (
-                    <div key={`${field.key}-${field.label}`} className="sm:col-span-2">
-                      <DayDateFieldInput
-                        dayLabel="Hari Meninggal"
-                        dateLabel="Tanggal Meninggal"
-                        value={formData[field.key] || ''}
-                        required={field.required}
-                        onChange={(combined) => handleFieldChange(field.key, combined)}
-                      />
-                    </div>
+                    <React.Fragment key={`${field.key}-${field.label}`}>
+                      <div className="sm:col-span-2 pt-3 border-t border-slate-200">
+                        <h3 className="text-sm font-bold text-slate-900">
+                          Keterangan Kematian
+                        </h3>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <DayDateFieldInput
+                          dayLabel="Hari Meninggal"
+                          dateLabel="Tanggal Meninggal"
+                          value={formData[field.key] || ''}
+                          required={field.required}
+                          onChange={(combined) => handleFieldChange(field.key, combined)}
+                        />
+                      </div>
+                    </React.Fragment>
                   );
                 }
                 if (letterCode === 'F.09' && field.key === 'jenazahAlamat') {
@@ -1827,21 +1865,21 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                     </div>
                   ) : null;
 
-                const isNumericNikField = field.key === 'anakNik';
+                const isFullRowField =
+                  field.key === 'keperluan' ||
+                  field.key === 'perihal' ||
+                  field.key === 'alamatUsaha' ||
+                  field.key === 'anakAlamat' ||
+                  field.key === 'jenazahPekerjaan' ||
+                  (letterCode === 'F.13' && f13SubType === 'SEKOLAH' && field.key === 'namaEntitas') ||
+                  (letterCode === 'F.19' && field.key === 'pekerjaan') ||
+                  (letterCode === 'F.23' && field.key === 'pekerjaan') ||
+                  (letterCode === 'F.24' && field.key === 'bidangUsaha') ||
+                  (letterCode === 'F.28' && field.key === 'bidangUsaha');
                 return (
                   <React.Fragment key={`${field.key}-${field.label}`}>
                     {domisiliBoxElement}
-                    <div
-                      className={
-                        field.key === 'keperluan' ||
-                        field.key === 'perihal' ||
-                        field.key === 'alamatUsaha' ||
-                        field.key === 'anakAlamat' ||
-                        field.key === 'jenazahPekerjaan'
-                          ? 'sm:col-span-2'
-                          : ''
-                      }
-                    >
+                    <div className={isFullRowField ? 'sm:col-span-2' : ''}>
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                         <label className="block text-xs font-semibold text-slate-700">
                           {field.label} {field.required ? '*' : ''}
@@ -1866,7 +1904,15 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                           </label>
                         )}
                       </div>
-                      {field.type === 'select' ? (
+                      {field.key === 'pekerjaan' ||
+                      field.key === 'jenazahPekerjaan' ||
+                      field.key === 'pelaporPekerjaan' ? (
+                        <JenisPekerjaanInput
+                          required={field.required}
+                          value={formData[field.key] || ''}
+                          onChange={(val) => handleFieldChange(field.key, val)}
+                        />
+                      ) : field.type === 'select' ? (
                         <select
                           required={field.required}
                           value={formData[field.key] || ''}
@@ -1893,22 +1939,24 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                         <input
                           type={field.type === 'number' ? 'number' : 'text'}
                           required={field.required}
-                          inputMode={isNumericNikField ? 'numeric' : undefined}
-                          maxLength={isNumericNikField ? 16 : undefined}
+                          inputMode={field.key === 'anakNik' ? 'numeric' : undefined}
+                          maxLength={field.key === 'anakNik' ? 16 : undefined}
                           value={formData[field.key] || ''}
                           placeholder={
-                            isNumericNikField ? '16 digit NIK sesuai KK / E-KTP' : field.placeholder
+                            field.key === 'anakNik'
+                              ? '16 digit NIK sesuai KK / E-KTP'
+                              : field.placeholder
                           }
                           onChange={(e) =>
                             handleFieldChange(
                               field.key,
-                              isNumericNikField
+                              field.key === 'anakNik'
                                 ? e.target.value.replace(/[^\d]/g, '')
                                 : e.target.value
                             )
                           }
                           className={`w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 ${
-                            isNumericNikField ? 'font-mono' : ''
+                            field.key === 'anakNik' ? 'font-mono' : ''
                           }`}
                         />
                       )}
@@ -1939,17 +1987,30 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                 Data Anak &amp; Keperluan (F.22)
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {visibleFields.map((field) => {
-                  if (
-                    field.key === 'nama' ||
-                    field.key === 'ttl' ||
-                    field.key === 'jenisKelamin' ||
-                    field.key === 'agama' ||
-                    field.key === 'statusPerkawinan' ||
-                    field.key === 'pekerjaan'
-                  ) {
-                    return null;
-                  }
+                {[...visibleFields]
+                  .filter(
+                    (f) =>
+                      f.key !== 'nama' &&
+                      f.key !== 'ttl' &&
+                      f.key !== 'jenisKelamin' &&
+                      f.key !== 'agama' &&
+                      f.key !== 'statusPerkawinan' &&
+                      f.key !== 'pekerjaan'
+                  )
+                  .sort((a, b) => {
+                    const order = [
+                      'anakNama',
+                      'anakNik',
+                      'anakJk',
+                      'anakTtl',
+                      'anakAlamat',
+                      'keperluan',
+                    ];
+                    const ia = order.indexOf(a.key);
+                    const ib = order.indexOf(b.key);
+                    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+                  })
+                  .map((field) => {
                   if (field.key === 'anakTtl') {
                     return (
                       <div key={`${field.key}-${field.label}`} className="sm:col-span-2">
@@ -1967,7 +2028,9 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                     <div
                       key={`${field.key}-${field.label}`}
                       className={
-                        field.key === 'keperluan' || field.key === 'anakAlamat'
+                        field.key === 'keperluan' ||
+                        field.key === 'anakAlamat' ||
+                        field.key === 'anakNama'
                           ? 'sm:col-span-2'
                           : ''
                       }
@@ -2066,7 +2129,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                   onClick={() =>
                     setFamilyMembers((prev) => [
                       ...prev,
-                      { nama: '', nik: '', ttl: '', alamat: '', shdk: '', ket: 'Baru' },
+                      { nama: '', nik: '', ttl: '', alamat: '', shdk: '', ket: '' },
                     ])
                   }
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 rounded-lg hover:bg-blue-100 whitespace-nowrap"
@@ -2083,7 +2146,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                       Usulan #1 — Pemohon (Otomatis)
                     </span>
                     <span className="text-[11px] font-medium text-blue-700">
-                      {formData.ket === 'Tidak Aktif' ? 'Tidak Aktif' : 'Baru'}
+                      {formData.ket || 'Baru / Tidak Aktif'}
                     </span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-slate-700">
@@ -2173,17 +2236,25 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                           Keterangan *
                         </label>
                         <select
-                          value={row.ket === 'Tidak Aktif' ? 'Tidak Aktif' : 'Baru'}
+                          required
+                          value={row.ket || ''}
                           onChange={(e) => {
                             const val = e.target.value;
                             setFamilyMembers((prev) =>
                               prev.map((m, i) => (i === idx ? { ...m, ket: val } : m))
                             );
                           }}
-                          className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          className={`w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                            row.ket ? 'text-slate-900' : 'text-slate-400'
+                          }`}
                         >
-                          <option value="Baru">Baru</option>
-                          <option value="Tidak Aktif">Tidak Aktif</option>
+                          <option value="">Baru / Tidak Aktif</option>
+                          <option value="Baru" className="text-slate-900">
+                            Baru
+                          </option>
+                          <option value="Tidak Aktif" className="text-slate-900">
+                            Tidak Aktif
+                          </option>
                         </select>
                       </div>
                     </div>

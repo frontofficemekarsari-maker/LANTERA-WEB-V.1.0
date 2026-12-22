@@ -66,7 +66,7 @@ export const SIGNATORIES: Record<SignatoryId, Signatory> = {
   },
   SEKLUR: {
     id: 'SEKLUR',
-    label: 'Sekretaris Lurah (Seklur)',
+    label: 'Sekretaris Kelurahan (Seklur)',
     jabatanLine1: 'An. Lurah Mekarsari',
     jabatanLine2: 'U.b.',
     jabatanLine3: 'Seklur',

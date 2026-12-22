@@ -1,0 +1,515 @@
+Kode,Tempat Lahir
+11.01,Aceh Barat
+11.02,Aceh Barat Daya
+11.03,Aceh Besar
+11.04,Aceh Jaya
+11.05,Aceh Selatan
+11.06,Aceh Singkil
+11.07,Aceh Tamiang
+11.08,Aceh Tengah
+11.09,Aceh Tenggara
+11.1,Aceh Timur
+11.11,Aceh Utara
+11.12,Bener Meriah
+11.13,Bireuen
+11.14,Gayo Lues
+11.15,Nagan Raya
+11.16,Pidie
+11.17,Pidie Jaya
+11.18,Simeulue
+11.19,Banda Aceh
+11.2,Langsa
+11.21,Lhokseumawe
+11.22,Sabang
+11.23,Subulussalam
+12.01,Asahan
+12.02,Batubara
+12.03,Dairi
+12.04,Deli Serdang
+12.05,Humbang Hasundutan
+12.06,Karo
+12.07,Labuhanbatu
+12.08,Labuhanbatu Selatan
+12.09,Labuhanbatu Utara
+12.1,Langkat
+12.11,Mandailing Natal
+12.12,Nias
+12.13,Nias Barat
+12.14,Nias Selatan
+12.15,Nias Utara
+12.16,Padang Lawas
+12.17,Padang Lawas Utara
+12.18,Pakpak Bharat
+12.19,Samosir
+12.2,Serdang Bedagai
+12.21,Simalungun
+12.22,Tapanuli Selatan
+12.23,Tapanuli Tengah
+12.24,Tapanuli Utara
+12.25,Toba
+12.26,Binjai
+12.27,Gunungsitoli
+12.28,Medan
+12.29,Padangsidimpuan
+12.3,Pematangsiantar
+12.31,Sibolga
+12.32,Tanjungbalai
+12.33,Tebing Tinggi
+13.01,Agam
+13.02,Dharmasraya
+13.03,Kepulauan Mentawai
+13.04,Lima Puluh Kota
+13.05,Padang Pariaman
+13.06,Pasaman
+13.07,Pasaman Barat
+13.08,Pesisir Selatan
+13.09,Sijunjung
+13.1,Solok
+13.11,Solok Selatan
+13.12,Tanah Datar
+13.13,Bukittinggi
+13.14,Padang
+13.15,Padang Panjang
+13.16,Pariaman
+13.17,Payakumbuh
+13.18,Sawahlunto
+13.19,Solok
+14.01,Bengkalis
+14.02,Indragiri Hilir
+14.03,Indragiri Hulu
+14.04,Kampar
+14.05,Kepulauan Meranti
+14.06,Kuantan Singingi
+14.07,Pelalawan
+14.08,Rokan Hilir
+14.09,Rokan Hulu
+14.1,Siak
+14.11,Dumai
+14.12,Pekanbaru
+15.01,Batanghari
+15.02,Bungo
+15.03,Kerinci
+15.04,Merangin
+15.05,Muaro Jambi
+15.06,Sarolangun
+15.07,Tanjung Jabung Barat
+15.08,Tanjung Jabung Timur
+15.09,Tebo
+15.1,Jambi
+15.11,Sungai Penuh
+16.01,Banyuasin
+16.02,Empat Lawang
+16.03,Lahat
+16.04,Muara Enim
+16.05,Musi Banyuasin
+16.06,Musi Rawas
+16.07,Musi Rawas Utara
+16.08,Ogan Ilir
+16.09,Ogan Komering Ilir
+16.1,Ogan Komering Ulu
+16.11,Ogan Komering Ulu Selatan
+16.12,Ogan Komering Ulu Timur
+16.13,Penukal Abab Lematang Ilir
+16.14,Lubuklinggau
+16.15,Pagar Alam
+16.16,Palembang
+16.17,Prabumulih
+17.01,Bengkulu Selatan
+17.02,Bengkulu Tengah
+17.03,Bengkulu Utara
+17.04,Kaur
+17.05,Kepahiang
+17.06,Lebong
+17.07,Mukomuko
+17.08,Rejang Lebong
+17.09,Seluma
+17.1,Bengkulu
+18.01,Lampung Barat
+18.02,Lampung Selatan
+18.03,Lampung Tengah
+18.04,Lampung Timur
+18.05,Lampung Utara
+18.06,Mesuji
+18.07,Pesawaran
+18.08,Pesisir Barat
+18.09,Pringsewu
+18.1,Tanggamus
+18.11,Tulang Bawang
+18.12,Tulang Bawang Barat
+18.13,Way Kanan
+18.14,Bandar Lampung
+18.15,Metro
+19.01,Bangka
+19.02,Bangka Barat
+19.03,Bangka Selatan
+19.04,Bangka Tengah
+19.05,Belitung
+19.06,Belitung Timur
+19.07,Pangkalpinang
+21.01,Bintan
+21.02,Karimun
+21.03,Kepulauan Anambas
+21.04,Lingga
+21.05,Natuna
+21.06,Batam
+21.07,Tanjungpinang
+31.01,Kepulauan Seribu
+31.02,Jakarta Barat
+31.03,Jakarta Pusat
+31.04,Jakarta Selatan
+31.05,Jakarta Timur
+31.06,Jakarta Utara
+32.01,Bandung
+32.02,Bandung Barat
+32.03,Bekasi
+32.04,Bogor
+32.05,Ciamis
+32.06,Cianjur
+32.07,Cirebon
+32.08,Garut
+32.09,Indramayu
+32.1,Karawang
+32.11,Kuningan
+32.12,Majalengka
+32.13,Pangandaran
+32.14,Purwakarta
+32.15,Subang
+32.16,Sukabumi
+32.17,Sumedang
+32.18,Tasikmalaya
+32.19,Bandung
+32.2,Banjar
+32.21,Bekasi
+32.22,Bogor
+32.23,Cimahi
+32.24,Cirebon
+32.25,Depok
+32.26,Sukabumi
+32.27,Tasikmalaya
+33.01,Banjarnegara
+33.02,Banyumas
+33.03,Batang
+33.04,Blora
+33.05,Boyolali
+33.06,Brebes
+33.07,Cilacap
+33.08,Demak
+33.09,Grobogan
+33.1,Jepara
+33.11,Karanganyar
+33.12,Kebumen
+33.13,Kendal
+33.14,Klaten
+33.15,Kudus
+33.16,Magelang
+33.17,Pati
+33.18,Pekalongan
+33.19,Pemalang
+33.2,Purbalingga
+33.21,Purworejo
+33.22,Rembang
+33.23,Semarang
+33.24,Sragen
+33.25,Sukoharjo
+33.26,Tegal
+33.27,Temanggung
+33.28,Wonogiri
+33.29,Wonosobo
+33.3,Magelang
+33.31,Pekalongan
+33.32,Salatiga
+33.33,Semarang
+33.34,Surakarta
+33.35,Tegal
+34.01,Bantul
+34.02,Gunungkidul
+34.03,Kulon Progo
+34.04,Sleman
+34.05,Yogyakarta
+35.01,Bangkalan
+35.02,Banyuwangi
+35.03,Blitar
+35.04,Bojonegoro
+35.05,Bondowoso
+35.06,Gresik
+35.07,Jember
+35.08,Jombang
+35.09,Kediri
+35.1,Lamongan
+35.11,Lumajang
+35.12,Madiun
+35.13,Magetan
+35.14,Malang
+35.15,Mojokerto
+35.16,Nganjuk
+35.17,Ngawi
+35.18,Pacitan
+35.19,Pamekasan
+35.2,Pasuruan
+35.21,Ponorogo
+35.22,Probolinggo
+35.23,Sampang
+35.24,Sidoarjo
+35.25,Situbondo
+35.26,Sumenep
+35.27,Trenggalek
+35.28,Tuban
+35.29,Tulungagung
+35.3,Batu
+35.31,Blitar
+35.32,Kediri
+35.33,Madiun
+35.34,Malang
+35.35,Mojokerto
+35.36,Pasuruan
+35.37,Probolinggo
+35.38,Surabaya
+36.01,Lebak
+36.02,Pandeglang
+36.03,Serang
+36.04,Tangerang
+36.05,Cilegon
+36.06,Serang
+36.07,Tangerang
+36.08,Tangerang Selatan
+51.01,Badung
+51.02,Bangli
+51.03,Buleleng
+51.04,Gianyar
+51.05,Jembrana
+51.06,Karangasem
+51.07,Klungkung
+51.08,Tabanan
+51.09,Denpasar
+52.01,Bima
+52.02,Dompu
+52.03,Lombok Barat
+52.04,Lombok Tengah
+52.05,Lombok Timur
+52.06,Lombok Utara
+52.07,Sumbawa
+52.08,Sumbawa Barat
+52.09,Bima
+52.1,Mataram
+53.01,Alor
+53.02,Belu
+53.03,Ende
+53.04,Flores Timur
+53.05,Kupang
+53.06,Lembata
+53.07,Malaka
+53.08,Manggarai
+53.09,Manggarai Barat
+53.1,Manggarai Timur
+53.11,Nagekeo
+53.12,Ngada
+53.13,Rote Ndao
+53.14,Sabu Raijua
+53.15,Sikka
+53.16,Sumba Barat
+53.17,Sumba Barat Daya
+53.18,Sumba Tengah
+53.19,Sumba Timur
+53.2,Timor Tengah Selatan
+53.21,Timor Tengah Utara
+53.22,Kupang
+61.01,Bengkayang
+61.02,Kapuas Hulu
+61.03,Kayong Utara
+61.04,Ketapang
+61.05,Kubu Raya
+61.06,Landak
+61.07,Melawi
+61.08,Mempawah
+61.09,Sambas
+61.1,Sanggau
+61.11,Sekadau
+61.12,Sintang
+61.13,Pontianak
+61.14,Singkawang
+62.01,Barito Selatan
+62.02,Barito Timur
+62.03,Barito Utara
+62.04,Gunung Mas
+62.05,Kapuas
+62.06,Katingan
+62.07,Kotawaringin Barat
+62.08,Kotawaringin Timur
+62.09,Lamandau
+62.1,Murung Raya
+62.11,Pulang Pisau
+62.12,Seruyan
+62.13,Sukamara
+62.14,Palangka Raya
+63.01,Balangan
+63.02,Banjar
+63.03,Barito Kuala
+63.04,Hulu Sungai Selatan
+63.05,Hulu Sungai Tengah
+63.06,Hulu Sungai Utara
+63.07,Kotabaru
+63.08,Tabalong
+63.09,Tanah Bumbu
+63.1,Tanah Laut
+63.11,Tapin
+63.12,Banjarbaru
+63.13,Banjarmasin
+64.01,Berau
+64.02,Kutai Barat
+64.03,Kutai Kartanegara
+64.04,Kutai Timur
+64.05,Mahakam Ulu
+64.06,Paser
+64.07,Penajam Paser Utara
+64.08,Balikpapan
+64.09,Bontang
+64.1,Samarinda
+65.01,Bulungan
+65.02,Malinau
+65.03,Nunukan
+65.04,Tana Tidung
+65.05,Tarakan
+71.01,Bolaang Mongondow
+71.02,Bolaang Mongondow Selatan
+71.03,Bolaang Mongondow Timur
+71.04,Bolaang Mongondow Utara
+71.05,Kepulauan Sangihe
+71.06,Kepulauan Siau Tagulandang Biaro
+71.07,Kepulauan Talaud
+71.08,Minahasa
+71.09,Minahasa Selatan
+71.1,Minahasa Tenggara
+71.11,Minahasa Utara
+71.12,Bitung
+71.13,Kotamobagu
+71.14,Manado
+71.15,Tomohon
+72.01,Banggai
+72.02,Banggai Kepulauan
+72.03,Banggai Laut
+72.04,Buol
+72.05,Donggala
+72.06,Morowali
+72.07,Morowali Utara
+72.08,Parigi Moutong
+72.09,Poso
+72.1,Sigi
+72.11,Tojo Una-Una
+72.12,Toli-Toli
+72.13,Palu
+73.01,Bantaeng
+73.02,Barru
+73.03,Bone
+73.04,Bulukumba
+73.05,Enrekang
+73.06,Gowa
+73.07,Jeneponto
+73.08,Kepulauan Selayar
+73.09,Luwu
+73.1,Luwu Timur
+73.11,Luwu Utara
+73.12,Maros
+73.13,Pangkajene dan Kepulauan
+73.14,Pinrang
+73.15,Sidenreng Rappang
+73.16,Sinjai
+73.17,Soppeng
+73.18,Takalar
+73.19,Tana Toraja
+73.2,Toraja Utara
+73.21,Wajo
+73.22,Makassar
+73.23,Palopo
+73.24,Parepare
+74.01,Bombana
+74.02,Buton
+74.03,Buton Selatan
+74.04,Buton Tengah
+74.05,Buton Utara
+74.06,Kolaka
+74.07,Kolaka Timur
+74.08,Kolaka Utara
+74.09,Konawe
+74.1,Konawe Kepulauan
+74.11,Konawe Selatan
+74.12,Konawe Utara
+74.13,Muna
+74.14,Muna Barat
+74.15,Wakatobi
+74.16,Baubau
+74.17,Kendari
+75.01,Boalemo
+75.02,Bone Bolango
+75.03,Gorontalo
+75.04,Gorontalo Utara
+75.05,Pohuwato
+75.06,Gorontalo
+76.01,Majene
+76.02,Mamasa
+76.03,Mamuju
+76.04,Mamuju Tengah
+76.05,Pasangkayu
+76.06,Polewali Mandar
+81.01,Buru
+81.02,Buru Selatan
+81.03,Kepulauan Aru
+81.04,Kepulauan Tanimbar
+81.05,Maluku Barat Daya
+81.06,Maluku Tengah
+81.07,Maluku Tenggara
+81.08,Seram Bagian Barat
+81.09,Seram Bagian Timur
+81.1,Ambon
+81.11,Tual
+82.01,Halmahera Barat
+82.02,Halmahera Selatan
+82.03,Halmahera Tengah
+82.04,Halmahera Timur
+82.05,Halmahera Utara
+82.06,Kepulauan Sula
+82.07,Pulau Morotai
+82.08,Pulau Taliabu
+82.09,Ternate
+82.1,Tidore Kepulauan
+91.01,Biak Numfor
+91.02,Jayapura
+91.03,Kepulauan Yapen
+91.04,Mamberamo Raya
+91.05,Sarmi
+91.06,Supiori
+91.07,Waropen
+91.08,Keerom
+91.09,Jayapura
+92.01,Fakfak
+92.02,Kaimana
+92.03,Manokwari
+92.04,Manokwari Selatan
+92.05,Pegunungan Arfak
+92.06,Teluk Bintuni
+92.07,Teluk Wondama
+93.01,Asmat
+93.02,Boven Digoel
+93.03,Mappi
+93.04,Merauke
+94.01,Deiyai
+94.02,Dogiyai
+94.03,Intan Jaya
+94.04,Mimika
+94.05,Nabire
+94.06,Paniai
+94.07,Puncak
+94.08,Puncak Jaya
+95.01,Jayawijaya
+95.02,Lanny Jaya
+95.03,Mamberamo Tengah
+95.04,Nduga
+95.05,Pegunungan Bintang
+95.06,Tolikara
+95.07,Yahukimo
+95.08,Yalimo
+96.01,Maybrat
+96.02,Raja Ampat
+96.03,Sorong
+96.04,Sorong Selatan
+96.05,Tambrauw
+96.06,Sorong

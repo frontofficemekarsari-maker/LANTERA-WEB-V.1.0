@@ -964,7 +964,7 @@ app.post(
     const lingkungan = sanitizeText(body.lingkungan, 80);
     const declarationAccepted = body.declarationAccepted === true;
 
-    if (!letterTitle || !applicantName || !applicantPhone || !rt || !rw || !lingkungan) {
+    if (!letterTitle || !applicantName || !rt || !rw || !lingkungan) {
       res.status(400).json({ error: 'Mohon lengkapi seluruh data wajib pemohon.' });
       return;
     }

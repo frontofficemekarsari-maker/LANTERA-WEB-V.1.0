@@ -165,6 +165,11 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
       'Jenis Surat': a.letterTitle,
       'Nama Pemohon': a.applicantName,
       NIK: a.applicantNik || '-',
+      Pekerjaan:
+        a.formData?.pekerjaan ||
+        a.formData?.pelaporPekerjaan ||
+        a.formData?.jenazahPekerjaan ||
+        '-',
       'No. WhatsApp': a.applicantPhone,
       Lingkungan: a.lingkungan,
       RT: a.rt,

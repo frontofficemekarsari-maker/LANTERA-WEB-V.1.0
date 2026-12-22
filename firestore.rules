@@ -28,11 +28,50 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isEmailAdmin() {
+      return isVerified() && request.auth.token.email == 'front.officemekarsari@gmail.com';
+    }
+
+    function petugasPath(uid) {
+      return /databases/$(database)/documents/petugas/$(uid);
+    }
+
+    function hasPetugasDoc() {
+      return isSignedIn() && exists(petugasPath(request.auth.uid));
+    }
+
+    function petugasData() {
+      return get(petugasPath(request.auth.uid)).data;
+    }
+
+    function isActivePetugas() {
+      return hasPetugasDoc() && petugasData().active == true;
+    }
+
     function isAdmin() {
-      return isVerified() && (
-        request.auth.token.email == 'front.officemekarsari@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isEmailAdmin() ||
+        (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))) ||
+        (isActivePetugas() && petugasData().role == 'ADMIN');
+    }
+
+    function isFrontOffice() {
+      return isActivePetugas() && petugasData().role == 'FRONT_OFFICE';
+    }
+
+    function isSupervisor() {
+      return isActivePetugas() && petugasData().role == 'SUPERVISOR';
+    }
+
+    function isKetuaRt() {
+      return isActivePetugas() && petugasData().role == 'KETUA_RT';
+    }
+
+    function isKetuaRw() {
+      return isActivePetugas() && petugasData().role == 'KETUA_RW';
+    }
+
+    function canCreatePermohonan() {
+      return isAdmin() || isFrontOffice() || isVerified();
     }
 
     function isValidLetterCode(code) {
@@ -45,6 +84,14 @@ service cloud.firestore {
 
     function isValidSignatory(sig) {
       return sig in ['LURAH', 'SEKLUR', 'KASI_PEMERINTAHAN', 'KASI_EKBANG', 'KASI_KESMAS'];
+    }
+
+    function isValidStaffRole(role) {
+      return role in ['ADMIN', 'FRONT_OFFICE', 'SUPERVISOR', 'KETUA_RT', 'KETUA_RW'];
+    }
+
+    function isValidAnyRole(role) {
+      return role in ['WARGA', 'ADMIN', 'FRONT_OFFICE', 'SUPERVISOR', 'KETUA_RT', 'KETUA_RW'];
     }
 
     function isValidStatus(status) {
@@ -62,6 +109,7 @@ service cloud.firestore {
       ];
     }
 
+    // 3. Entity Validation Blueprints
     function isValidAdminMarker(data) {
       return data.keys().hasAll(['email', 'createdAt']) &&
         data.keys().hasOnly(['email', 'createdAt']) &&
@@ -82,7 +130,43 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidApplication(data) {
+    function isValidPetugas(data) {
+      return data.keys().hasAll(['id', 'username', 'authEmail', 'displayName', 'role', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'username', 'authEmail', 'displayName', 'role',
+          'email', 'phone', 'rt', 'rw', 'lingkungan', 'signatoryId',
+          'active', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.username is string && data.username.size() >= 2 && data.username.size() <= 60 &&
+        data.authEmail is string && data.authEmail.size() >= 5 && data.authEmail.size() <= 160 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        isValidStaffRole(data.role) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+        (!('rt' in data) || (data.rt is string && data.rt.size() <= 5)) &&
+        (!('rw' in data) || (data.rw is string && data.rw.size() <= 5)) &&
+        (!('lingkungan' in data) || (data.lingkungan is string && data.lingkungan.size() <= 80)) &&
+        (!('signatoryId' in data) || (data.signatoryId is string && isValidSignatory(data.signatoryId))) &&
+        data.active is bool &&
+        (!('createdAtIso' in data) || (data.createdAtIso is string && data.createdAtIso.size() <= 40)) &&
+        (!('updatedAtIso' in data) || (data.updatedAtIso is string && data.updatedAtIso.size() <= 40)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupervisorItem(data) {
+      return data.keys().hasAll(['uid', 'username', 'displayName', 'active', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'username', 'displayName', 'signatoryId', 'active', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.username is string && data.username.size() >= 2 && data.username.size() <= 60 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        (!('signatoryId' in data) || (data.signatoryId is string && isValidSignatory(data.signatoryId))) &&
+        data.active is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPermohonan(data) {
       return data.keys().hasAll([
           'id', 'ticketNumber', 'letterCode', 'letterTitle',
           'applicantUid', 'applicantName', 'rt', 'rw', 'lingkungan',
@@ -96,7 +180,7 @@ service cloud.firestore {
           'declarationAccepted', 'declarationTimestamp',
           'rtDeclarationAccepted', 'rwDeclarationAccepted',
           'rejectionReason', 'rejectedByRole',
-          'formData', 'familyMembers', 'history',
+          'formData', 'familyMembers', 'attachments', 'history',
           'driveFileId', 'drivePdfUrl', 'driveSavedAt',
           'printedAt', 'completedAt',
           'createdAtIso', 'updatedAtIso',
@@ -128,9 +212,10 @@ service cloud.firestore {
         (!('rejectedByRole' in data) || (data.rejectedByRole is string && data.rejectedByRole.size() <= 30)) &&
         (!('formData' in data) || (data.formData is map && data.formData.size() <= 45)) &&
         (!('familyMembers' in data) || (data.familyMembers is list && data.familyMembers.size() <= 25 && (data.familyMembers.size() == 0 || data.familyMembers[0] is map))) &&
+        (!('attachments' in data) || (data.attachments is list && data.attachments.size() <= 20 && (data.attachments.size() == 0 || data.attachments[0] is map))) &&
         (!('history' in data) || (data.history is list && data.history.size() <= 50 && (data.history.size() == 0 || data.history[0] is map))) &&
         (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() <= 160)) &&
-        (!('drivePdfUrl' in data) || (data.drivePdfUrl is string && data.drivePdfUrl.size() <= 500)) &&
+        (!('drivePdfUrl' in data) || (data.drivePdfUrl is string && data.drivePdfUrl.size() <= 500 && data.drivePdfUrl.matches('^https://.*$'))) &&
         (!('driveSavedAt' in data) || (data.driveSavedAt is string && data.driveSavedAt.size() <= 40)) &&
         (!('printedAt' in data) || (data.printedAt is string && data.printedAt.size() <= 40)) &&
         (!('completedAt' in data) || (data.completedAt is string && data.completedAt.size() <= 40)) &&
@@ -140,16 +225,74 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    // 3. Admins Registry
+    function isValidRekap(data) {
+      return data.keys().hasAll(['id', 'periodType', 'periodKey', 'total', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'periodType', 'periodKey', 'total', 'completed', 'byLetterCode', 'byStatus', 'updatedAtIso', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.periodType in ['HARIAN', 'BULANAN', 'TAHUNAN', 'TOTAL'] &&
+        data.periodKey is string && data.periodKey.size() >= 1 && data.periodKey.size() <= 32 &&
+        data.total is number && data.total >= 0 &&
+        (!('completed' in data) || (data.completed is number && data.completed >= 0)) &&
+        (!('byLetterCode' in data) || (data.byLetterCode is map && data.byLetterCode.size() <= 20)) &&
+        (!('byStatus' in data) || (data.byStatus is map && data.byStatus.size() <= 20)) &&
+        (!('updatedAtIso' in data) || (data.updatedAtIso is string && data.updatedAtIso.size() <= 40)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLogAktivitas(data) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorName', 'actorRole', 'action', 'timestampIso', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'applicationId', 'ticketNumber', 'letterCode',
+          'actorUid', 'actorName', 'actorRole', 'action', 'note',
+          'isBypass', 'timestampIso', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        (!('applicationId' in data) || (data.applicationId is string && data.applicationId.size() <= 128)) &&
+        (!('ticketNumber' in data) || (data.ticketNumber is string && data.ticketNumber.size() <= 40)) &&
+        (!('letterCode' in data) || (data.letterCode is string && data.letterCode.size() <= 10)) &&
+        isValidId(data.actorUid) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        isValidAnyRole(data.actorRole) &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 40 &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 500)) &&
+        (!('isBypass' in data) || data.isBypass is bool) &&
+        data.timestampIso is string && data.timestampIso.size() <= 40 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCounter(data) {
+      return data.keys().hasAll(['year', 'nextSequence', 'updatedAt']) &&
+        data.keys().hasOnly(['year', 'nextSequence', 'updatedAt']) &&
+        data.year is number && data.year >= 2024 && data.year <= 2100 &&
+        data.nextSequence is number && data.nextSequence >= 1 && data.nextSequence <= 999999 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidResetRequest(data) {
+      return data.keys().hasAll(['id', 'username', 'contact', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'username', 'contact', 'note', 'status', 'createdAtIso', 'resolvedAtIso', 'resolvedBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.username is string && data.username.size() >= 1 && data.username.size() <= 60 &&
+        data.contact is string && data.contact.size() >= 3 && data.contact.size() <= 120 &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+        data.status in ['PENDING', 'RESOLVED'] &&
+        (!('createdAtIso' in data) || (data.createdAtIso is string && data.createdAtIso.size() <= 40)) &&
+        (!('resolvedAtIso' in data) || (data.resolvedAtIso is string && data.resolvedAtIso.size() <= 40)) &&
+        (!('resolvedBy' in data) || (data.resolvedBy is string && data.resolvedBy.size() <= 120)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 4. Admins Registry (Permanent)
     match /admins/{adminUid} {
-      allow get: if isVerified() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
       allow list: if isAdmin();
       allow create: if isAdmin() && isValidId(adminUid) && isValidAdminMarker(incoming()) && incoming().createdAt == request.time;
       allow update: if isAdmin() && isValidId(adminUid) && isValidAdminMarker(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isAdmin() && isValidId(adminUid);
     }
 
-    // 4. Citizen User Profiles (PII isolated to owner or admin)
+    // 5. Citizen User Profiles (Permanent, PII isolated to owner or Admin)
     match /users/{userId} {
       allow get: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
       allow list: if isAdmin();
@@ -169,31 +312,88 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(userId);
     }
 
-    // 5. Letter Applications (Full compact records persisted in Firestore)
-    match /applications/{applicationId} {
-      allow get: if isVerified() && isValidId(applicationId) && (existing().applicantUid == request.auth.uid || isAdmin());
-      allow list: if isVerified() && (resource.data.applicantUid == request.auth.uid || isAdmin());
+    // 6. Petugas Registry (Permanent — NEVER wiped on trial reset!)
+    match /petugas/{petugasUid} {
+      allow get: if isSignedIn() && isValidId(petugasUid) && (request.auth.uid == petugasUid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(petugasUid) &&
+        isValidPetugas(incoming()) &&
+        incoming().id == petugasUid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(petugasUid) &&
+        isValidPetugas(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'username', 'authEmail', 'displayName', 'role',
+          'email', 'phone', 'rt', 'rw', 'lingkungan', 'signatoryId',
+          'active', 'updatedAtIso', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(petugasUid);
+    }
 
-      allow create: if isVerified() && isValidId(applicationId) &&
-        isValidApplication(incoming()) &&
+    // 7. Non-PII Supervisors Directory (Permanent)
+    match /supervisors/{supervisorUid} {
+      allow get: if isSignedIn() && isValidId(supervisorUid) && (isAdmin() || isActivePetugas());
+      allow list: if (isAdmin() || isActivePetugas()) && resource.data.active == true;
+      allow create: if isAdmin() && isValidId(supervisorUid) &&
+        isValidSupervisorItem(incoming()) &&
+        incoming().uid == supervisorUid &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(supervisorUid) &&
+        isValidSupervisorItem(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(supervisorUid);
+    }
+
+    // 8. Permohonan Surat (Transaction — trial period until 01 Januari 2027)
+    match /permohonan/{applicationId} {
+      allow get: if isSignedIn() && isValidId(applicationId) && (
+        isAdmin() ||
+        isSupervisor() ||
+        isFrontOffice() ||
+        (isVerified() && existing().applicantUid == request.auth.uid) ||
+        (isKetuaRt() && existing().rt == petugasData().rt && existing().rw == petugasData().rw) ||
+        (isKetuaRw() && existing().rw == petugasData().rw && existing().status != 'SUBMITTED_TO_RT' && existing().status != 'REJECTED_BY_RT')
+      );
+
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        isSupervisor() ||
+        isFrontOffice() ||
+        (isVerified() && resource.data.applicantUid == request.auth.uid) ||
+        (isKetuaRt() && resource.data.rt == petugasData().rt && resource.data.rw == petugasData().rw) ||
+        (isKetuaRw() && resource.data.rw == petugasData().rw && resource.data.status != 'SUBMITTED_TO_RT' && resource.data.status != 'REJECTED_BY_RT')
+      );
+
+      allow create: if canCreatePermohonan() && isValidId(applicationId) &&
+        isValidPermohonan(incoming()) &&
         incoming().id == applicationId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
-          (incoming().applicantUid == request.auth.uid &&
+          isAdmin() ||
+          (isFrontOffice() &&
+            incoming().applicantUid == request.auth.uid &&
+            incoming().source == 'FRONT_OFFICE' &&
+            incoming().status == 'SUBMITTED_TO_SUPERVISOR') ||
+          (isVerified() &&
+            incoming().applicantUid == request.auth.uid &&
             incoming().source == 'WARGA' &&
-            incoming().status == 'SUBMITTED_TO_RT') ||
-          isAdmin()
+            incoming().status == 'SUBMITTED_TO_RT')
         );
 
-      allow update: if isVerified() && isValidId(applicationId) &&
-        isValidApplication(incoming()) &&
+      allow update: if isSignedIn() && isValidId(applicationId) &&
+        isValidPermohonan(incoming()) &&
         incoming().id == existing().id &&
         incoming().applicantUid == existing().applicantUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          // Tier 1: Admin can sync full record updates (status, verification, form edits, Drive link, audit log)
+          // Tier 1: Admin full workflow & override access
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'ticketNumber', 'sequenceNumber', 'letterTitle', 'f13SubType',
             'applicantEmail', 'applicantName', 'applicantNik', 'applicantPhone',
@@ -202,23 +402,183 @@ service cloud.firestore {
             'declarationAccepted', 'declarationTimestamp',
             'rtDeclarationAccepted', 'rwDeclarationAccepted',
             'rejectionReason', 'rejectedByRole',
-            'formData', 'familyMembers', 'history',
+            'formData', 'familyMembers', 'attachments', 'history',
             'driveFileId', 'drivePdfUrl', 'driveSavedAt',
             'printedAt', 'completedAt',
-            'createdAtIso', 'updatedAtIso', 'updatedAt'
+            'updatedAtIso', 'updatedAt'
           ])) ||
-          // Tier 2: Owner citizen can only resubmit when rejected
-          (existing().applicantUid == request.auth.uid &&
+          // Tier 2: Ketua RT verifies matching RT & RW
+          (isKetuaRt() &&
+            existing().rt == petugasData().rt &&
+            existing().rw == petugasData().rw &&
+            existing().status == 'SUBMITTED_TO_RT' &&
+            incoming().status in ['SUBMITTED_TO_RW', 'REJECTED_BY_RT'] &&
+            incoming().rtDeclarationAccepted == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'rtDeclarationAccepted', 'rejectionReason', 'rejectedByRole',
+              'history', 'updatedAtIso', 'updatedAt'
+            ])) ||
+          // Tier 3: Ketua RW verifies matching RW after RT approval
+          (isKetuaRw() &&
+            existing().rw == petugasData().rw &&
+            existing().status == 'SUBMITTED_TO_RW' &&
+            incoming().status in ['SUBMITTED_TO_FO', 'REJECTED_BY_RW'] &&
+            incoming().rwDeclarationAccepted == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'rwDeclarationAccepted', 'rejectionReason', 'rejectedByRole',
+              'history', 'updatedAtIso', 'updatedAt'
+            ])) ||
+          // Tier 4a: Front Office verifies RW-approved applications
+          (isFrontOffice() &&
+            existing().status == 'SUBMITTED_TO_FO' &&
+            incoming().status in ['SUBMITTED_TO_SUPERVISOR', 'REJECTED_BY_FO'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'assignedSignatoryId', 'assignedSupervisorUsername',
+              'rejectionReason', 'rejectedByRole', 'history', 'updatedAtIso', 'updatedAt'
+            ])) ||
+          // Tier 4b: Front Office prints / marks completed or saves Google Drive archive link
+          (isFrontOffice() &&
+            existing().status in ['READY_TO_PRINT', 'COMPLETED'] &&
+            incoming().status == 'COMPLETED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'printedAt', 'completedAt', 'history', 'updatedAtIso', 'updatedAt'
+            ])) ||
+          (isFrontOffice() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'driveFileId', 'drivePdfUrl', 'driveSavedAt', 'history', 'updatedAtIso', 'updatedAt'
+            ])) ||
+          // Tier 4c: Front Office updates attachments metadata or resubmits FO-sourced rejected app
+          (isFrontOffice() &&
+            (existing().source == 'FRONT_OFFICE' || existing().status == 'SUBMITTED_TO_FO') &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['attachments', 'updatedAtIso', 'updatedAt'])) ||
+          (isFrontOffice() &&
+            existing().source == 'FRONT_OFFICE' &&
+            existing().status in ['REJECTED_BY_RT', 'REJECTED_BY_RW', 'REJECTED_BY_FO', 'REJECTED_BY_SUPERVISOR'] &&
+            incoming().status == 'SUBMITTED_TO_SUPERVISOR' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'applicantName', 'applicantNik', 'applicantPhone',
+              'rt', 'rw', 'lingkungan', 'declarationAccepted', 'declarationTimestamp',
+              'rejectionReason', 'rejectedByRole',
+              'formData', 'familyMembers', 'history', 'updatedAtIso', 'updatedAt'
+            ])) ||
+          // Tier 5: Supervisor approves or rejects assigned applications
+          (isSupervisor() &&
+            existing().status == 'SUBMITTED_TO_SUPERVISOR' &&
+            (!('signatoryId' in petugasData()) || existing().assignedSignatoryId == petugasData().signatoryId) &&
+            incoming().status in ['READY_TO_PRINT', 'REJECTED_BY_SUPERVISOR'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'rejectionReason', 'rejectedByRole', 'history', 'updatedAtIso', 'updatedAt'
+            ])) ||
+          // Tier 6: Owner citizen resubmits rejected application or updates own attachments metadata
+          (isVerified() &&
+            existing().applicantUid == request.auth.uid &&
             existing().status in ['REJECTED_BY_RT', 'REJECTED_BY_RW', 'REJECTED_BY_FO', 'REJECTED_BY_SUPERVISOR'] &&
             incoming().status == 'SUBMITTED_TO_RT' &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'applicantName', 'applicantNik', 'applicantPhone',
               'rt', 'rw', 'lingkungan', 'declarationAccepted', 'declarationTimestamp',
-              'formData', 'familyMembers', 'history',
-              'updatedAtIso', 'updatedAt'
-            ]))
+              'rejectionReason', 'rejectedByRole',
+              'formData', 'familyMembers', 'history', 'updatedAtIso', 'updatedAt'
+            ])) ||
+          (isVerified() &&
+            existing().applicantUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['attachments', 'updatedAtIso', 'updatedAt']))
         );
 
+      allow delete: if isAdmin() && isValidId(applicationId);
+    }
+
+    // 9. Rekap Pelayanan (Transaction — aggregated stats, resettable by Admin)
+    match /rekap/{rekapId} {
+      allow get: if isSignedIn() && isValidId(rekapId) && (isAdmin() || isFrontOffice() || isSupervisor());
+      allow list: if isAdmin() || isFrontOffice() || isSupervisor();
+      allow create: if isValidId(rekapId) &&
+        isValidRekap(incoming()) &&
+        incoming().id == rekapId &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          isActivePetugas() ||
+          (isVerified() && incoming().total == 1 && (!('completed' in incoming()) || incoming().completed == 0))
+        );
+      allow update: if isValidId(rekapId) &&
+        isValidRekap(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'total', 'completed', 'byLetterCode', 'byStatus', 'updatedAtIso', 'updatedAt'
+        ]) &&
+        (
+          isAdmin() ||
+          isActivePetugas() ||
+          (isVerified() && incoming().total == existing().total + 1)
+        );
+      allow delete: if isAdmin() && isValidId(rekapId);
+    }
+
+    // 10. Log Aktivitas (Transaction — append-only immutable audit log, resettable only by Admin)
+    match /log_aktivitas/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (
+        isAdmin() ||
+        isSupervisor() ||
+        isFrontOffice() ||
+        (isVerified() && existing().actorUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || isSupervisor() || isFrontOffice();
+      allow create: if (isAdmin() || isActivePetugas() || isVerified()) &&
+        isValidId(logId) &&
+        isValidLogAktivitas(incoming()) &&
+        incoming().id == logId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(logId);
+    }
+
+    // 11. Atomic Ticket Sequence Counters
+    match /counters/{counterId} {
+      allow get: if isSignedIn() && isValidId(counterId) && (isAdmin() || isFrontOffice() || isVerified());
+      allow create: if isValidId(counterId) &&
+        isValidCounter(incoming()) &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || ((isFrontOffice() || isVerified()) && incoming().nextSequence == 2));
+      allow update: if isValidId(counterId) &&
+        isValidCounter(incoming()) &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          ((isFrontOffice() || isVerified()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['year', 'nextSequence', 'updatedAt']) &&
+            incoming().nextSequence == existing().nextSequence + 1)
+        );
+      allow delete: if isAdmin() && isValidId(counterId);
+    }
+
+    // 12. Forgot Password Requests (create validated, read/update/delete Admin-only)
+    match /reset_requests/{requestId} {
+      allow get: if isAdmin() && isValidId(requestId);
+      allow list: if isAdmin();
+      allow create: if isValidId(requestId) &&
+        isValidResetRequest(incoming()) &&
+        incoming().id == requestId &&
+        incoming().status == 'PENDING' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(requestId) &&
+        isValidResetRequest(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedAtIso', 'resolvedBy', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(requestId);
+    }
+
+    // 13. Legacy Applications Collection (retained for backward compatibility)
+    match /applications/{applicationId} {
+      allow get: if isVerified() && isValidId(applicationId) && (existing().applicantUid == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.applicantUid == request.auth.uid || isAdmin());
+      allow create: if false;
+      allow update: if false;
       allow delete: if isAdmin() && isValidId(applicationId);
     }
   }

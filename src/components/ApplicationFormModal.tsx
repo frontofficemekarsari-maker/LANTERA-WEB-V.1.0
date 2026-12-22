@@ -21,6 +21,12 @@ import {
   WARGA_DECLARATION_TEXT,
 } from '../constants/lantera';
 import { api } from '../lib/api';
+import {
+  addPermohonanAttachmentMeta,
+  createPermohonan,
+  getLocalAttachmentBlob,
+  resubmitPermohonan,
+} from '../lib/firestoreDb';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { DocumentPreviewModal } from './DocumentPreviewModal';
 import { DocumentScannerModal } from './DocumentScannerModal';
@@ -57,13 +63,12 @@ const ATTACHMENT_CATEGORIES: AttachmentCategory[] = [
 const GROUP_A_CODES: LetterCode[] = ['F.19', 'F.20', 'F.23', 'F.24', 'F.27', 'F.38'];
 const F11_STYLE_CODES: LetterCode[] = ['F.11', 'F.13', 'F.28'];
 
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
+function makeAttachmentId(): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return `att-${rand}`.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
 }
 
 export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
@@ -645,22 +650,29 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
 
         if (editingApp?.id) {
           showUploadFeedback(cat, 'Mengunggah hasil scan otomatis...', false, null);
-          const base64 = await fileToBase64(scannedFile);
-          const attRes = await api.uploadAttachment(editingApp.id, {
+          const meta: AttachmentMeta = {
+            id: makeAttachmentId(),
             category: cat,
-            fileName: scannedFile.name,
+            originalName: scannedFile.name,
             mimeType: 'application/pdf',
-            contentBase64: base64,
-          });
+            sizeBytes: scannedFile.size,
+            uploadedAt: new Date().toISOString(),
+          };
+          const savedMeta = await addPermohonanAttachmentMeta(
+            user,
+            editingApp.id,
+            meta,
+            scannedFile
+          );
           setPendingFiles((prev) => {
             const next = { ...prev };
             delete next[cat];
             return next;
           });
-          setLiveUploadedAttachments((prev) => ({ ...prev, [cat]: attRes.attachment }));
+          setLiveUploadedAttachments((prev) => ({ ...prev, [cat]: savedMeta }));
           showUploadFeedback(
             cat,
-            `Hasil scan (${fileName}) berhasil diunggah otomatis.`,
+            `Hasil scan (${fileName}) berhasil disimpan ke permohonan.`,
             false,
             null
           );
@@ -706,7 +718,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
         setUsbScanningCat(null);
       }
     },
-    [editingApp, handleFilePick, showUploadFeedback, usbScanningCat]
+    [editingApp, handleFilePick, showUploadFeedback, usbScanningCat, user]
   );
 
   const closePreview = () => {
@@ -730,7 +742,8 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
   const openExistingPreview = async (cat: AttachmentCategory, att: AttachmentMeta) => {
     if (!editingApp) return;
     try {
-      const blob = await api.fetchAttachmentBlob(editingApp.id, att.id);
+      const cached = getLocalAttachmentBlob(editingApp.id, att.id);
+      const blob = cached || (await api.fetchAttachmentBlob(editingApp.id, att.id));
       if (previewDoc?.url) URL.revokeObjectURL(previewDoc.url);
       const url = URL.createObjectURL(blob);
       setPreviewDoc({
@@ -740,7 +753,11 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
         url,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal membuka pratinjau dokumen.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Lampiran hanya tersedia pada sesi pengunggahan atau arsip Google Drive.'
+      );
     }
   };
 
@@ -921,7 +938,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
         : undefined;
       let saved: LetterApplication;
       if (isResubmit && editingApp) {
-        const res = await api.resubmitApplication(editingApp.id, {
+        saved = await resubmitPermohonan(user, editingApp.id, {
           applicantName: effectiveName,
           applicantNik: applicantNik.trim() || formData.nik || undefined,
           applicantPhone: applicantPhone.trim(),
@@ -932,9 +949,8 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
           familyMembers: submitFamilyMembers,
           declarationAccepted: true,
         });
-        saved = res.application;
       } else {
-        const res = await api.createApplication({
+        saved = await createPermohonan(user, {
           letterCode,
           letterTitle: currentDef.fullName,
           f13SubType: currentDef.hasF13SubTypes ? f13SubType : undefined,
@@ -950,25 +966,26 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
           familyMembers: submitFamilyMembers,
           declarationAccepted: true,
         });
-        saved = res.application;
       }
 
-      // Upload any picked attachments
+      // Save attachment metadata to Firestore & cache blob in memory for preview / PDF merge
       for (const cat of ATTACHMENT_CATEGORIES) {
         const file = pendingFiles[cat];
         if (!file) continue;
-        const base64 = await fileToBase64(file);
-        const attRes = await api.uploadAttachment(saved.id, {
+        const meta: AttachmentMeta = {
+          id: makeAttachmentId(),
           category: cat,
-          fileName: file.name,
-          mimeType: file.type,
-          contentBase64: base64,
-        });
+          originalName: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          sizeBytes: file.size,
+          uploadedAt: new Date().toISOString(),
+        };
+        const savedMeta = await addPermohonanAttachmentMeta(user, saved.id, meta, file);
         saved = {
           ...saved,
           attachments: [
             ...saved.attachments.filter((a) => a.category !== cat || cat === 'DOKUMEN_OPSIONAL'),
-            attRes.attachment,
+            savedMeta,
           ],
         };
       }

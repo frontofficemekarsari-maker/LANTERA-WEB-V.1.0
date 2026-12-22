@@ -153,6 +153,7 @@ export interface SessionUser {
 export interface StaffAccountSummary {
   id: string;
   username: string;
+  authEmail?: string;
   displayName: string;
   role: Exclude<UserRole, 'WARGA'>;
   email?: string;
@@ -164,6 +165,31 @@ export interface StaffAccountSummary {
   active: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface LogAktivitasEntry {
+  id: string;
+  applicationId?: string;
+  ticketNumber?: string;
+  letterCode?: string;
+  actorUid: string;
+  actorName: string;
+  actorRole: UserRole;
+  action: string;
+  note?: string;
+  isBypass?: boolean;
+  timestampIso: string;
+}
+
+export interface RekapSummaryDoc {
+  id: string;
+  periodType: 'HARIAN' | 'BULANAN' | 'TAHUNAN' | 'TOTAL';
+  periodKey: string;
+  total: number;
+  completed?: number;
+  byLetterCode?: Record<string, number>;
+  byStatus?: Record<string, number>;
+  updatedAtIso?: string;
 }
 
 export interface PasswordResetRequest {

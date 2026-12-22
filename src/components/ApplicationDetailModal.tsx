@@ -27,6 +27,14 @@ import {
 } from '../constants/lantera';
 import { api } from '../lib/api';
 import { getGoogleDriveAccessToken } from '../lib/firebase';
+import {
+  bypassPermohonan,
+  deletePermohonan,
+  getLocalAttachmentBlob,
+  markPermohonanPrinted,
+  savePermohonanDriveArchive,
+  verifyPermohonan,
+} from '../lib/firestoreDb';
 import { archiveMergedPdfToGoogleDrive } from '../lib/googleDrive';
 import {
   generateMergedArchivePdf,
@@ -88,6 +96,7 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
   const [bypassReason, setBypassReason] = useState('');
 
   const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [previewDoc, setPreviewDoc] = useState<{
     title: string;
@@ -142,14 +151,14 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
     }
     setBusy(true);
     try {
-      const res = await api.verifyApplication(application.id, {
+      const updated = await verifyPermohonan(user, application.id, {
         decision,
         note: actionNote.trim() || undefined,
         declarationChecked,
         assignedSignatoryId: chosenSignatory,
         assignedSupervisorUsername: chosenSupervisor || undefined,
       });
-      onUpdated(res.application);
+      onUpdated(updated);
       setNotice({
         type: 'ok',
         text:
@@ -178,12 +187,12 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
     setBusy(true);
     setNotice(null);
     try {
-      const res = await api.bypassApplication(application.id, {
+      const updated = await bypassPermohonan(user, application.id, {
         targetStatus: bypassTarget,
         note: bypassReason.trim(),
         assignedSignatoryId: chosenSignatory,
       });
-      onUpdated(res.application);
+      onUpdated(updated);
       setBypassOpen(false);
       setBypassReason('');
       setNotice({ type: 'ok', text: 'Bypass verifikasi Admin berhasil dicatat dan diproses.' });
@@ -201,8 +210,8 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
     setBusy(true);
     setNotice(null);
     try {
-      const res = await api.markPrinted(application.id);
-      onUpdated(res.application);
+      const updated = await markPermohonanPrinted(user, application.id);
+      onUpdated(updated);
       setNotice({ type: 'ok', text: 'Status berkas diperbarui menjadi Selesai & Dicetak.' });
     } catch (err) {
       setNotice({
@@ -303,11 +312,11 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
     setBusy(true);
     try {
       const uploaded = await archiveMergedPdfToGoogleDrive(application);
-      const res = await api.saveDriveArchive(application.id, {
+      const updated = await savePermohonanDriveArchive(user, application.id, {
         driveFileId: uploaded.fileId,
         drivePdfUrl: uploaded.webViewLink,
       });
-      onUpdated(res.application);
+      onUpdated(updated);
       setNotice({
         type: 'ok',
         text: `Arsip PDF gabungan "${uploaded.fileName}" berhasil disimpan ke Google Drive.`,
@@ -324,7 +333,8 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
 
   const handleOpenAttachment = async (attId: string, fileName: string) => {
     try {
-      const blob = await api.fetchAttachmentBlob(application.id, attId);
+      const cached = getLocalAttachmentBlob(application.id, attId);
+      const blob = cached || (await api.fetchAttachmentBlob(application.id, attId));
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -336,14 +346,18 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
     } catch (err) {
       setNotice({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Gagal membuka lampiran.',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Lampiran hanya tersedia pada sesi pengunggahan atau arsip Google Drive.',
       });
     }
   };
 
   const handlePreviewAttachment = async (att: AttachmentMeta) => {
     try {
-      const blob = await api.fetchAttachmentBlob(application.id, att.id);
+      const cached = getLocalAttachmentBlob(application.id, att.id);
+      const blob = cached || (await api.fetchAttachmentBlob(application.id, att.id));
       if (previewDoc?.url) URL.revokeObjectURL(previewDoc.url);
       const url = URL.createObjectURL(blob);
       setPreviewDoc({
@@ -355,7 +369,10 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
     } catch (err) {
       setNotice({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Gagal memuat pratinjau dokumen.',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Pratinjau lampiran hanya tersedia pada sesi pengunggahan atau arsip Google Drive.',
       });
     }
   };
@@ -368,10 +385,10 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
   };
 
   const handleDelete = async () => {
-    if (!window.confirm(`Hapus permanen permohonan ${application.ticketNumber}?`)) return;
     setBusy(true);
     try {
-      await api.deleteApplication(application.id);
+      await deletePermohonan(user, application.id);
+      setConfirmDelete(false);
       onDeleted(application.id);
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menghapus.' });
@@ -888,15 +905,41 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                   )}
                 </div>
                 {user.role === 'ADMIN' && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleDelete}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 rounded-lg"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                    Hapus
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {confirmDelete ? (
+                      <>
+                        <span className="text-[11px] text-red-700 font-medium">
+                          Hapus {application.ticketNumber}?
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={handleDelete}
+                          className="px-2.5 py-1.5 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg disabled:opacity-60"
+                        >
+                          Ya, Hapus
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setConfirmDelete(false)}
+                          className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                        >
+                          Batal
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setConfirmDelete(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 rounded-lg"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        Hapus
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
 

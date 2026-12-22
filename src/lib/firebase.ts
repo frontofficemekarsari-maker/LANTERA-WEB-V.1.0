@@ -1,50 +1,60 @@
-import { initializeApp } from 'firebase/app';
+import { getApps, initializeApp } from 'firebase/app';
 import {
+  createUserWithEmailAndPassword,
   getAuth,
-  signInWithPopup,
   GoogleAuthProvider,
   onAuthStateChanged,
-  User,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signOut,
+  type User,
 } from 'firebase/auth';
 import {
-  getFirestore,
-  collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
-  getDocs,
-  limit,
-  query,
-  setDoc,
-  updateDoc,
-  where,
+  getFirestore,
   serverTimestamp,
-  Timestamp,
+  setDoc,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import type {
-  ApplicationStatus,
-  F13SubType,
-  FamilyMemberRow,
-  LetterApplication,
-  LetterCode,
-  SignatoryId,
-  UserRole,
-  VerificationLogEntry,
-} from '../types/lantera';
+import type { SessionUser, SignatoryId, UserRole } from '../types/lantera';
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
-const DEFAULT_FIRESTORE_DB_ID = 'ai-studio-b3face69-9e11-4a57-8d17-6bcf672fa193';
-const BOOTSTRAP_ADMIN_EMAIL = 'front.officemekarsari@gmail.com';
+export const DEFAULT_FIRESTORE_DB_ID = 'ai-studio-b3face69-9e11-4a57-8d17-6bcf672fa193';
+export const BOOTSTRAP_ADMIN_EMAIL = 'front.officemekarsari@gmail.com';
+const STAFF_AUTH_DOMAIN = 'petugas.lantera.local';
 
-const app = initializeApp(firebaseConfig);
-const firestoreDatabaseId =
+// Support Vercel VITE_FIREBASE_* env overrides while defaulting to firebase-applet-config.json
+const resolvedConfig = {
+  projectId:
+    import.meta.env.VITE_FIREBASE_PROJECT_ID || firebaseConfig.projectId,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || firebaseConfig.appId,
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || firebaseConfig.apiKey,
+  authDomain:
+    import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || firebaseConfig.authDomain,
+  storageBucket:
+    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || firebaseConfig.storageBucket,
+  messagingSenderId:
+    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID ||
+    firebaseConfig.messagingSenderId,
+};
+
+export const FIRESTORE_DATABASE_ID =
+  import.meta.env.VITE_FIREBASE_DATABASE_ID ||
   (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
   DEFAULT_FIRESTORE_DB_ID;
 
-export const db = getFirestore(app, firestoreDatabaseId);
+const app = getApps().find((a) => a.name === '[DEFAULT]') || initializeApp(resolvedConfig);
+export const db = getFirestore(app, FIRESTORE_DATABASE_ID);
 export const auth = getAuth(app);
+export const FIREBASE_PROJECT_ID = resolvedConfig.projectId;
+
+function getSecondaryAuth() {
+  const existing = getApps().find((a) => a.name === 'lantera-staff-provisioner');
+  const secApp = existing || initializeApp(resolvedConfig, 'lantera-staff-provisioner');
+  return getAuth(secApp);
+}
 
 const basicGoogleProvider = new GoogleAuthProvider();
 basicGoogleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -122,6 +132,45 @@ export async function testFirestoreConnection(): Promise<boolean> {
   }
 }
 
+export function toStaffAuthEmail(usernameOrEmail: string): string {
+  const trimmed = usernameOrEmail.trim().toLowerCase();
+  if (trimmed.includes('@')) return trimmed;
+  const safe = trimmed.replace(/[^a-z0-9._-]/g, '');
+  return `${safe}@${STAFF_AUTH_DOMAIN}`;
+}
+
+export function formatFirebaseAuthError(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  switch (code) {
+    case 'auth/operation-not-allowed':
+    case 'auth/configuration-not-found':
+      return 'Login Username/Password belum diaktifkan di Firebase Console. Buka Authentication → Sign-in method → aktifkan Email/Password pada proyek gen-lang-client-0003579823.';
+    case 'auth/invalid-credential':
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+      return 'Username atau password tidak sesuai. Pastikan akun sudah dibuat Admin di menu Manajemen Akun.';
+    case 'auth/invalid-email':
+      return 'Format username atau email tidak valid.';
+    case 'auth/email-already-in-use':
+      return 'Username / email tersebut sudah terdaftar di Firebase Authentication.';
+    case 'auth/weak-password':
+      return 'Password minimal 6 karakter.';
+    case 'auth/too-many-requests':
+      return 'Terlalu banyak percobaan login. Silakan tunggu beberapa menit lalu coba lagi.';
+    case 'auth/unauthorized-domain':
+      return 'Domain website ini belum ditambahkan ke Authorized Domains di Firebase Console (Authentication → Settings).';
+    case 'auth/popup-closed-by-user':
+      return 'Jendela login Google ditutup sebelum selesai.';
+    case 'auth/popup-blocked':
+      return 'Pop-up login Google diblokir oleh browser. Izinkan pop-up untuk situs ini.';
+    default:
+      return error instanceof Error ? error.message : 'Gagal melakukan autentikasi Firebase.';
+  }
+}
+
 export function initFirebaseAuth(
   onUserChange: (user: User | null, accessToken: string | null) => void
 ) {
@@ -142,6 +191,7 @@ export async function signInWithGoogleForLantera(): Promise<{
 }> {
   try {
     isSigningIn = true;
+    const { signInWithPopup } = await import('firebase/auth');
     const result = await signInWithPopup(auth, basicGoogleProvider);
     const idToken = await result.user.getIdToken();
     return {
@@ -149,6 +199,8 @@ export async function signInWithGoogleForLantera(): Promise<{
       idToken,
       accessToken: cachedAccessToken,
     };
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
   } finally {
     isSigningIn = false;
   }
@@ -161,6 +213,7 @@ export async function connectGoogleDriveForStaff(): Promise<{
 }> {
   try {
     isSigningIn = true;
+    const { signInWithPopup } = await import('firebase/auth');
     const result = await signInWithPopup(auth, driveGoogleProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     cachedAccessToken = credential?.accessToken || null;
@@ -170,9 +223,168 @@ export async function connectGoogleDriveForStaff(): Promise<{
       idToken,
       accessToken: cachedAccessToken,
     };
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
   } finally {
     isSigningIn = false;
   }
+}
+
+export async function signInStaffWithUsernamePassword(
+  username: string,
+  password: string
+): Promise<{ fbUser: User; idToken: string; sessionUser: SessionUser }> {
+  const cleanUsername = username.trim();
+  if (!cleanUsername || !password) {
+    throw new Error('Username dan password wajib diisi.');
+  }
+  const authEmail = toStaffAuthEmail(cleanUsername);
+  try {
+    isSigningIn = true;
+    const cred = await signInWithEmailAndPassword(auth, authEmail, password);
+    const fbUser = cred.user;
+    const idToken = await fbUser.getIdToken(true);
+    const sessionUser = await resolveSessionFromFirebaseUser(fbUser, {
+      requireStaffProfile: true,
+    });
+    return { fbUser, idToken, sessionUser };
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (code.startsWith('auth/')) {
+      throw new Error(formatFirebaseAuthError(err));
+    }
+    throw err;
+  } finally {
+    isSigningIn = false;
+  }
+}
+
+export async function provisionStaffAuthAccount(
+  authEmail: string,
+  password: string
+): Promise<string> {
+  if (password.length < 6) {
+    throw new Error('Password akun petugas minimal 6 karakter.');
+  }
+  const secondaryAuth = getSecondaryAuth();
+  try {
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, authEmail, password);
+    const newUid = cred.user.uid;
+    return newUid;
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
+  } finally {
+    await signOut(secondaryAuth).catch(() => {});
+  }
+}
+
+export async function sendStaffPasswordResetEmail(email: string): Promise<void> {
+  try {
+    await sendPasswordResetEmail(auth, email.trim());
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
+  }
+}
+
+export async function resolveSessionFromFirebaseUser(
+  fbUser: User,
+  options?: { requireStaffProfile?: boolean }
+): Promise<SessionUser> {
+  const emailLower = (fbUser.email || '').toLowerCase();
+  const isBootstrapAdmin =
+    emailLower === BOOTSTRAP_ADMIN_EMAIL.toLowerCase() && fbUser.emailVerified === true;
+
+  // 1. Check permanent `petugas/{uid}` collection first (prefer live server read)
+  try {
+    const petugasRef = doc(db, 'petugas', fbUser.uid);
+    const petugasSnap = await getDocFromServer(petugasRef).catch(() => getDoc(petugasRef));
+    if (petugasSnap.exists()) {
+      const data = petugasSnap.data() as Record<string, unknown>;
+      if (data.active === false) {
+        await signOut(auth).catch(() => {});
+        throw new Error('Akun petugas ini sedang dinonaktifkan oleh Admin.');
+      }
+      const role = String(data.role || 'WARGA') as UserRole;
+      return {
+        id: fbUser.uid,
+        username: String(data.username || fbUser.email || fbUser.uid),
+        displayName: String(data.displayName || fbUser.displayName || data.username || 'Petugas'),
+        role,
+        email: typeof data.email === 'string' ? data.email : fbUser.email || undefined,
+        phone: typeof data.phone === 'string' ? data.phone : undefined,
+        rt: typeof data.rt === 'string' ? data.rt : undefined,
+        rw: typeof data.rw === 'string' ? data.rw : undefined,
+        lingkungan: typeof data.lingkungan === 'string' ? data.lingkungan : undefined,
+        signatoryId:
+          typeof data.signatoryId === 'string' ? (data.signatoryId as SignatoryId) : undefined,
+        authProvider:
+          fbUser.providerData?.some((p) => p.providerId === 'google.com') ? 'GOOGLE' : 'LOCAL',
+      };
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('dinonaktifkan')) {
+      throw err;
+    }
+    if (options?.requireStaffProfile) {
+      await signOut(auth).catch(() => {});
+      throw new Error(
+        `Gagal membaca profil petugas dari Firestore (${
+          err instanceof Error ? err.message : 'akses ditolak atau offline'
+        }). Pastikan aturan Firestore sudah aktif dan perangkat terhubung ke internet.`
+      );
+    }
+    console.warn('Petugas profile lookup skipped:', err);
+  }
+
+  // 2. Bootstrap Admin (Google verified email)
+  if (isBootstrapAdmin) {
+    return {
+      id: fbUser.uid,
+      username: fbUser.email || BOOTSTRAP_ADMIN_EMAIL,
+      displayName: fbUser.displayName || 'Administrator LANTERA',
+      role: 'ADMIN',
+      email: fbUser.email || BOOTSTRAP_ADMIN_EMAIL,
+      authProvider: 'GOOGLE',
+    };
+  }
+
+  // 3. Explicit admin marker doc
+  try {
+    const adminSnap = await getDoc(doc(db, 'admins', fbUser.uid));
+    if (adminSnap.exists()) {
+      return {
+        id: fbUser.uid,
+        username: fbUser.email || fbUser.uid,
+        displayName: fbUser.displayName || 'Administrator LANTERA',
+        role: 'ADMIN',
+        email: fbUser.email || undefined,
+        authProvider:
+          fbUser.providerData?.some((p) => p.providerId === 'google.com') ? 'GOOGLE' : 'LOCAL',
+      };
+    }
+  } catch {
+    // ignore
+  }
+
+  if (options?.requireStaffProfile) {
+    await signOut(auth).catch(() => {});
+    throw new Error(
+      'Akun belum terdaftar di koleksi petugas Firestore. Hubungi Admin Kelurahan Mekarsari.'
+    );
+  }
+
+  // 4. Default verified citizen (Warga)
+  return {
+    id: fbUser.uid,
+    username: fbUser.email || fbUser.uid,
+    displayName: fbUser.displayName || (fbUser.email || 'Warga').split('@')[0],
+    role: 'WARGA',
+    email: fbUser.email || undefined,
+    authProvider: 'GOOGLE',
+  };
 }
 
 export function getGoogleDriveAccessToken(): string | null {
@@ -185,11 +397,11 @@ export function clearGoogleDriveAccessToken(): void {
 
 export async function firebaseSignOut(): Promise<void> {
   cachedAccessToken = null;
-  await auth.signOut();
+  await signOut(auth);
 }
 
 export function isFirestoreSignedIn(): boolean {
-  return Boolean(auth.currentUser && auth.currentUser.emailVerified);
+  return Boolean(auth.currentUser);
 }
 
 export function isFirestoreBootstrapAdmin(): boolean {
@@ -198,221 +410,6 @@ export function isFirestoreBootstrapAdmin(): boolean {
       auth.currentUser.emailVerified &&
       auth.currentUser.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL
   );
-}
-
-const VALID_ID_RE = /^[a-zA-Z0-9_\-]+$/;
-const VALID_F13_SUBTYPES = new Set<F13SubType>(['PT', 'CV', 'LEMBAGA', 'SEKOLAH', 'KANTOR']);
-const VALID_SIGNATORIES = new Set<SignatoryId>([
-  'LURAH',
-  'SEKLUR',
-  'KASI_PEMERINTAHAN',
-  'KASI_EKBANG',
-  'KASI_KESMAS',
-]);
-
-function safeStr(value: unknown, maxLen: number): string {
-  return String(value ?? '').slice(0, maxLen);
-}
-
-function sanitizeIdForFirestore(raw: string): string | null {
-  const clean = safeStr(raw, 128).trim();
-  if (!clean || !VALID_ID_RE.test(clean)) return null;
-  return clean;
-}
-
-function sanitizeFormDataMap(raw: Record<string, string> | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!raw || typeof raw !== 'object') return out;
-  for (const [k, v] of Object.entries(raw).slice(0, 45)) {
-    if (typeof k === 'string' && k.length > 0 && k.length <= 40) {
-      out[k] = safeStr(v, 500);
-    }
-  }
-  return out;
-}
-
-function sanitizeFamilyMembers(rows: FamilyMemberRow[] | undefined): FamilyMemberRow[] {
-  if (!Array.isArray(rows)) return [];
-  return rows
-    .filter((r) => r && typeof r === 'object' && String(r.nama || '').trim())
-    .slice(0, 25)
-    .map((r) => ({
-      nama: safeStr(r.nama, 120),
-      ...(r.nik ? { nik: safeStr(r.nik, 30) } : {}),
-      ttl: safeStr(r.ttl, 120),
-      ...(r.alamat ? { alamat: safeStr(r.alamat, 240) } : {}),
-      ...(r.shdk ? { shdk: safeStr(r.shdk, 60) } : {}),
-      ket: safeStr(r.ket || 'Baru', 80),
-    }));
-}
-
-function sanitizeHistory(rows: VerificationLogEntry[] | undefined): VerificationLogEntry[] {
-  if (!Array.isArray(rows)) return [];
-  return rows
-    .filter((h) => h && typeof h === 'object')
-    .slice(-50)
-    .map((h) => ({
-      id: safeStr(h.id || `log-${Date.now()}`, 80),
-      timestamp: safeStr(h.timestamp || new Date().toISOString(), 40),
-      actorName: safeStr(h.actorName || '-', 120),
-      actorRole: (h.actorRole || 'WARGA') as UserRole,
-      action: h.action,
-      ...(h.note ? { note: safeStr(h.note, 500) } : {}),
-      ...(typeof h.declarationChecked === 'boolean'
-        ? { declarationChecked: h.declarationChecked }
-        : {}),
-      ...(typeof h.isBypass === 'boolean' ? { isBypass: h.isBypass } : {}),
-    }));
-}
-
-function buildFullFirestorePayload(appData: LetterApplication): Record<string, unknown> {
-  const safeId = sanitizeIdForFirestore(appData.id);
-  const safeUid = sanitizeIdForFirestore(appData.applicantUid);
-  if (!safeId || !safeUid) {
-    throw new Error('ID permohonan atau UID pemohon tidak valid untuk Firestore.');
-  }
-
-  const payload: Record<string, unknown> = {
-    id: safeId,
-    ticketNumber: safeStr(appData.ticketNumber, 40),
-    sequenceNumber: safeStr(appData.sequenceNumber || '001', 10),
-    letterCode: appData.letterCode,
-    letterTitle: safeStr(appData.letterTitle, 120),
-    applicantUid: safeUid,
-    applicantName: safeStr(appData.applicantName, 120),
-    applicantPhone: safeStr(appData.applicantPhone || '', 30),
-    rt: safeStr(appData.rt, 5),
-    rw: safeStr(appData.rw, 5),
-    lingkungan: safeStr(appData.lingkungan, 80),
-    status: appData.status,
-    source: appData.source,
-    declarationAccepted: true,
-    declarationTimestamp: safeStr(appData.declarationTimestamp || appData.createdAt, 40),
-    formData: sanitizeFormDataMap(appData.formData),
-    familyMembers: sanitizeFamilyMembers(appData.familyMembers),
-    history: sanitizeHistory(appData.history),
-    createdAtIso: safeStr(appData.createdAt || new Date().toISOString(), 40),
-    updatedAtIso: safeStr(appData.updatedAt || new Date().toISOString(), 40),
-  };
-
-  if (appData.f13SubType && VALID_F13_SUBTYPES.has(appData.f13SubType)) {
-    payload.f13SubType = appData.f13SubType;
-  }
-  if (appData.applicantEmail) payload.applicantEmail = safeStr(appData.applicantEmail, 160);
-  if (appData.applicantNik) payload.applicantNik = safeStr(appData.applicantNik, 30);
-  if (appData.assignedSignatoryId && VALID_SIGNATORIES.has(appData.assignedSignatoryId)) {
-    payload.assignedSignatoryId = appData.assignedSignatoryId;
-  }
-  if (appData.assignedSupervisorUsername) {
-    payload.assignedSupervisorUsername = safeStr(appData.assignedSupervisorUsername, 60);
-  }
-  if (typeof appData.rtDeclarationAccepted === 'boolean') {
-    payload.rtDeclarationAccepted = appData.rtDeclarationAccepted;
-  }
-  if (typeof appData.rwDeclarationAccepted === 'boolean') {
-    payload.rwDeclarationAccepted = appData.rwDeclarationAccepted;
-  }
-  if (appData.rejectionReason) payload.rejectionReason = safeStr(appData.rejectionReason, 500);
-  if (appData.rejectedByRole) payload.rejectedByRole = safeStr(appData.rejectedByRole, 30);
-  if (appData.driveFileId) payload.driveFileId = safeStr(appData.driveFileId, 160);
-  if (appData.drivePdfUrl) payload.drivePdfUrl = safeStr(appData.drivePdfUrl, 500);
-  if (appData.driveSavedAt) payload.driveSavedAt = safeStr(appData.driveSavedAt, 40);
-  if (appData.printedAt) payload.printedAt = safeStr(appData.printedAt, 40);
-  if (appData.completedAt) payload.completedAt = safeStr(appData.completedAt, 40);
-
-  return payload;
-}
-
-function timestampToIso(value: unknown, fallback: string): string {
-  if (value instanceof Timestamp) return value.toDate().toISOString();
-  if (typeof value === 'string' && value.trim()) return value.trim();
-  if (value && typeof value === 'object' && 'toDate' in value) {
-    try {
-      const d = (value as { toDate: () => Date }).toDate();
-      if (d instanceof Date && !Number.isNaN(d.getTime())) return d.toISOString();
-    } catch {
-      // ignore
-    }
-  }
-  return fallback;
-}
-
-function firestoreDocToApplication(data: Record<string, unknown>, docId: string): LetterApplication {
-  const nowIso = new Date().toISOString();
-  const createdAt =
-    typeof data.createdAtIso === 'string' && data.createdAtIso
-      ? data.createdAtIso
-      : timestampToIso(data.createdAt, nowIso);
-  const updatedAt =
-    typeof data.updatedAtIso === 'string' && data.updatedAtIso
-      ? data.updatedAtIso
-      : timestampToIso(data.updatedAt, createdAt);
-  const ticketNumber = safeStr(data.ticketNumber || `LNT-${docId.slice(-3)}`, 40);
-  const parsedSeq = ticketNumber.match(/(\d{3,})$/)?.[1];
-  const sequenceNumber = safeStr(data.sequenceNumber || parsedSeq || '001', 10);
-
-  const rawFormData =
-    data.formData && typeof data.formData === 'object' && !Array.isArray(data.formData)
-      ? (data.formData as Record<string, unknown>)
-      : {};
-  const formData: Record<string, string> = {};
-  for (const [k, v] of Object.entries(rawFormData)) {
-    if (typeof k === 'string') formData[k] = String(v ?? '');
-  }
-
-  return {
-    id: safeStr(data.id || docId, 128),
-    ticketNumber,
-    sequenceNumber,
-    letterCode: (data.letterCode || 'F.07') as LetterCode,
-    letterTitle: safeStr(data.letterTitle || '-', 120),
-    f13SubType:
-      typeof data.f13SubType === 'string' && VALID_F13_SUBTYPES.has(data.f13SubType as F13SubType)
-        ? (data.f13SubType as F13SubType)
-        : undefined,
-    applicantUid: safeStr(data.applicantUid || '', 128),
-    applicantEmail: typeof data.applicantEmail === 'string' ? data.applicantEmail : undefined,
-    applicantName: safeStr(data.applicantName || '-', 120),
-    applicantNik: typeof data.applicantNik === 'string' ? data.applicantNik : undefined,
-    applicantPhone: safeStr(data.applicantPhone || '', 30),
-    rt: safeStr(data.rt || '001', 5),
-    rw: safeStr(data.rw || '001', 5),
-    lingkungan: safeStr(data.lingkungan || 'Mekarsari', 80),
-    status: (data.status || 'SUBMITTED_TO_RT') as ApplicationStatus,
-    source: data.source === 'FRONT_OFFICE' ? 'FRONT_OFFICE' : 'WARGA',
-    assignedSignatoryId:
-      typeof data.assignedSignatoryId === 'string' &&
-      VALID_SIGNATORIES.has(data.assignedSignatoryId as SignatoryId)
-        ? (data.assignedSignatoryId as SignatoryId)
-        : 'LURAH',
-    assignedSupervisorUsername:
-      typeof data.assignedSupervisorUsername === 'string'
-        ? data.assignedSupervisorUsername
-        : undefined,
-    declarationAccepted: Boolean(data.declarationAccepted ?? true),
-    declarationTimestamp:
-      typeof data.declarationTimestamp === 'string' ? data.declarationTimestamp : createdAt,
-    rtDeclarationAccepted:
-      typeof data.rtDeclarationAccepted === 'boolean' ? data.rtDeclarationAccepted : undefined,
-    rwDeclarationAccepted:
-      typeof data.rwDeclarationAccepted === 'boolean' ? data.rwDeclarationAccepted : undefined,
-    rejectionReason: typeof data.rejectionReason === 'string' ? data.rejectionReason : undefined,
-    rejectedByRole:
-      typeof data.rejectedByRole === 'string' ? (data.rejectedByRole as UserRole) : undefined,
-    formData,
-    familyMembers: Array.isArray(data.familyMembers)
-      ? (data.familyMembers as FamilyMemberRow[])
-      : undefined,
-    attachments: [],
-    history: Array.isArray(data.history) ? (data.history as VerificationLogEntry[]) : [],
-    driveFileId: typeof data.driveFileId === 'string' ? data.driveFileId : undefined,
-    drivePdfUrl: typeof data.drivePdfUrl === 'string' ? data.drivePdfUrl : undefined,
-    driveSavedAt: typeof data.driveSavedAt === 'string' ? data.driveSavedAt : undefined,
-    printedAt: typeof data.printedAt === 'string' ? data.printedAt : undefined,
-    completedAt: typeof data.completedAt === 'string' ? data.completedAt : undefined,
-    createdAt,
-    updatedAt,
-  };
 }
 
 export async function syncCitizenProfileToFirestore(profile: {
@@ -424,7 +421,9 @@ export async function syncCitizenProfileToFirestore(profile: {
   rw?: string;
   lingkungan?: string;
 }): Promise<void> {
-  if (!auth.currentUser || auth.currentUser.uid !== profile.uid) return;
+  if (!auth.currentUser || auth.currentUser.uid !== profile.uid || !auth.currentUser.emailVerified) {
+    return;
+  }
   const path = `users/${profile.uid}`;
   try {
     await setDoc(
@@ -443,150 +442,5 @@ export async function syncCitizenProfileToFirestore(profile: {
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
-export async function syncFullApplicationToFirestore(
-  appData: LetterApplication,
-  mode: 'AUTO' | 'WARGA_RESUBMIT' = 'AUTO'
-): Promise<void> {
-  if (!isFirestoreSignedIn()) return;
-  const safeId = sanitizeIdForFirestore(appData.id);
-  if (!safeId) return;
-  const path = `applications/${safeId}`;
-  const ref = doc(db, 'applications', safeId);
-
-  try {
-    if (mode === 'WARGA_RESUBMIT') {
-      await updateDoc(ref, {
-        status: 'SUBMITTED_TO_RT',
-        applicantName: safeStr(appData.applicantName, 120),
-        ...(appData.applicantNik ? { applicantNik: safeStr(appData.applicantNik, 30) } : {}),
-        applicantPhone: safeStr(appData.applicantPhone || '', 30),
-        rt: safeStr(appData.rt, 5),
-        rw: safeStr(appData.rw, 5),
-        lingkungan: safeStr(appData.lingkungan, 80),
-        declarationAccepted: true,
-        declarationTimestamp: safeStr(appData.declarationTimestamp || appData.updatedAt, 40),
-        formData: sanitizeFormDataMap(appData.formData),
-        familyMembers: sanitizeFamilyMembers(appData.familyMembers),
-        history: sanitizeHistory(appData.history),
-        updatedAtIso: safeStr(appData.updatedAt || new Date().toISOString(), 40),
-        updatedAt: serverTimestamp(),
-      });
-      return;
-    }
-
-    const payload = buildFullFirestorePayload(appData);
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(ref, {
-        ...payload,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else if (isFirestoreBootstrapAdmin()) {
-      const updatePayload: Record<string, unknown> = { ...payload };
-      delete updatePayload.id;
-      delete updatePayload.applicantUid;
-      delete updatePayload.letterCode;
-      updatePayload.updatedAt = serverTimestamp();
-      await updateDoc(ref, updatePayload);
-    }
-  } catch (err) {
-    console.warn(`Firestore sync failed (${path}):`, err);
-    throw err;
-  }
-}
-
-export async function loadApplicationsFromFirestore(
-  scope: 'ADMIN' | 'WARGA',
-  uid: string
-): Promise<LetterApplication[]> {
-  if (!isFirestoreSignedIn()) return [];
-  const colPath = 'applications';
-  try {
-    const q =
-      scope === 'ADMIN'
-        ? query(collection(db, colPath), limit(500))
-        : query(collection(db, colPath), where('applicantUid', '==', uid), limit(100));
-    const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => firestoreDocToApplication(d.data() as Record<string, unknown>, d.id))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, colPath);
-  }
-}
-
-export async function deleteApplicationFromFirestore(id: string): Promise<void> {
-  if (!isFirestoreBootstrapAdmin()) return;
-  const safeId = sanitizeIdForFirestore(id);
-  if (!safeId) return;
-  const path = `applications/${safeId}`;
-  try {
-    await deleteDoc(doc(db, 'applications', safeId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
-}
-
-export async function syncApplicationToFirestore(payload: {
-  id: string;
-  ticketNumber: string;
-  letterCode: string;
-  letterTitle: string;
-  applicantUid: string;
-  applicantName: string;
-  applicantPhone?: string;
-  rt: string;
-  rw: string;
-  lingkungan: string;
-  status: string;
-  source: 'WARGA' | 'FRONT_OFFICE';
-  declarationAccepted: boolean;
-  drivePdfUrl?: string;
-}): Promise<void> {
-  if (!isFirestoreSignedIn()) return;
-  const path = `applications/${payload.id}`;
-  try {
-    await setDoc(doc(db, 'applications', payload.id), {
-      id: payload.id.slice(0, 128),
-      ticketNumber: payload.ticketNumber.slice(0, 40),
-      letterCode: payload.letterCode,
-      letterTitle: payload.letterTitle.slice(0, 120),
-      applicantUid: payload.applicantUid.slice(0, 128),
-      applicantName: payload.applicantName.slice(0, 120),
-      ...(payload.applicantPhone ? { applicantPhone: payload.applicantPhone.slice(0, 30) } : {}),
-      rt: payload.rt.slice(0, 5),
-      rw: payload.rw.slice(0, 5),
-      lingkungan: payload.lingkungan.slice(0, 80),
-      status: payload.status,
-      source: payload.source,
-      declarationAccepted: payload.declarationAccepted,
-      ...(payload.drivePdfUrl ? { drivePdfUrl: payload.drivePdfUrl.slice(0, 500) } : {}),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    console.warn('Firestore secondary sync skipped:', err);
-  }
-}
-
-export async function updateApplicationDriveLinkInFirestore(
-  id: string,
-  drivePdfUrl: string
-): Promise<void> {
-  if (!isFirestoreBootstrapAdmin()) return;
-  const safeId = sanitizeIdForFirestore(id);
-  if (!safeId) return;
-  try {
-    await updateDoc(doc(db, 'applications', safeId), {
-      drivePdfUrl: drivePdfUrl.slice(0, 500),
-      updatedAtIso: new Date().toISOString(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    console.warn('Firestore Drive link update skipped:', err);
   }
 }

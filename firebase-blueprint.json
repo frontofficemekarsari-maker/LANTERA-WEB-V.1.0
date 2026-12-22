@@ -19,7 +19,7 @@
     },
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Public profile metadata for a Google-authenticated citizen (Warga).",
+      "description": "Private profile metadata for a Google-authenticated citizen (Warga).",
       "type": "object",
       "properties": {
         "uid": {
@@ -59,9 +59,114 @@
       },
       "required": ["uid", "displayName", "email", "updatedAt"]
     },
-    "LetterApplication": {
-      "title": "LetterApplication",
-      "description": "Persistent letter application record (excluding binary attachment blobs) synchronized with LANTERA Kelurahan Mekarsari.",
+    "PetugasAccount": {
+      "title": "PetugasAccount",
+      "description": "Permanent staff account metadata (Admin, Ketua RT, Ketua RW, Front Office, Supervisor). Passwords are managed solely by Firebase Authentication.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "authEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["ADMIN", "FRONT_OFFICE", "SUPERVISOR", "KETUA_RT", "KETUA_RW"]
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "rt": {
+          "type": "string",
+          "maxLength": 5
+        },
+        "rw": {
+          "type": "string",
+          "maxLength": 5
+        },
+        "lingkungan": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "signatoryId": {
+          "type": "string",
+          "enum": ["LURAH", "SEKLUR", "KASI_PEMERINTAHAN", "KASI_EKBANG", "KASI_KESMAS"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "username", "authEmail", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "SupervisorDirectoryItem": {
+      "title": "SupervisorDirectoryItem",
+      "description": "Non-PII directory entry for active supervisors shown in Front Office assignment dropdowns.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "signatoryId": {
+          "type": "string",
+          "enum": ["LURAH", "SEKLUR", "KASI_PEMERINTAHAN", "KASI_EKBANG", "KASI_KESMAS"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "username", "displayName", "active", "updatedAt"]
+    },
+    "PermohonanSurat": {
+      "title": "PermohonanSurat",
+      "description": "Transaction record for letter applications during trial period until 01 Januari 2027.",
       "type": "object",
       "properties": {
         "id": {
@@ -172,15 +277,19 @@
         },
         "formData": {
           "type": "object",
-          "description": "Structured form fields map (up to 45 keys)."
+          "description": "Structured letter form fields map (max 45 keys)."
         },
         "familyMembers": {
           "type": "array",
-          "description": "Bounded list of F.07 family member rows (max 25)."
+          "description": "Bounded F.07 family member rows (max 25)."
+        },
+        "attachments": {
+          "type": "array",
+          "description": "Compact attachment metadata entries (max 20, no binary blobs)."
         },
         "history": {
           "type": "array",
-          "description": "Bounded verification audit trail entries (max 50)."
+          "description": "Bounded verification history entries (max 50)."
         },
         "driveFileId": {
           "type": "string",
@@ -235,20 +344,213 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "RekapPelayanan": {
+      "title": "RekapPelayanan",
+      "description": "Aggregated service recap summary documents for daily, monthly, and total counters.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "periodType": {
+          "type": "string",
+          "enum": ["HARIAN", "BULANAN", "TAHUNAN", "TOTAL"]
+        },
+        "periodKey": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "total": {
+          "type": "number"
+        },
+        "completed": {
+          "type": "number"
+        },
+        "byLetterCode": {
+          "type": "object"
+        },
+        "byStatus": {
+          "type": "object"
+        },
+        "updatedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "periodType", "periodKey", "total", "updatedAt"]
+    },
+    "LogAktivitas": {
+      "title": "LogAktivitas",
+      "description": "Append-only verification and operational activity audit log.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "applicationId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "ticketNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "letterCode": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "actorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["WARGA", "KETUA_RT", "KETUA_RW", "FRONT_OFFICE", "SUPERVISOR", "ADMIN"]
+        },
+        "action": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "isBypass": {
+          "type": "boolean"
+        },
+        "timestampIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "actorUid", "actorName", "actorRole", "action", "timestampIso", "createdAt"]
+    },
+    "SequenceCounter": {
+      "title": "SequenceCounter",
+      "description": "Atomic sequence counter for generating LNT-YYYY-NNN ticket numbers.",
+      "type": "object",
+      "properties": {
+        "year": {
+          "type": "number"
+        },
+        "nextSequence": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["year", "nextSequence", "updatedAt"]
+    },
+    "PasswordResetRequest": {
+      "title": "PasswordResetRequest",
+      "description": "Forgot-password requests submitted from the login page for Admin review.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "contact": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "RESOLVED"]
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "resolvedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "resolvedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "username", "contact", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminMarker" },
-      "description": "Protected registry of verified admin UIDs."
+      "description": "Permanent registry of verified admin UIDs."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private citizen profile isolated strictly to owner or admin."
+      "description": "Permanent citizen profiles isolated strictly to owner or admin."
+    },
+    "/petugas/{petugasUid}": {
+      "schema": { "$ref": "#/entities/PetugasAccount" },
+      "description": "Permanent staff accounts (Admin, Ketua RT, Ketua RW, Front Office, Supervisor). Never deleted on trial reset."
+    },
+    "/supervisors/{supervisorUid}": {
+      "schema": { "$ref": "#/entities/SupervisorDirectoryItem" },
+      "description": "Permanent non-PII supervisor directory for Front Office dropdowns."
+    },
+    "/permohonan/{applicationId}": {
+      "schema": { "$ref": "#/entities/PermohonanSurat" },
+      "description": "Transaction collection of letter applications during trial period until 01 Januari 2027."
+    },
+    "/rekap/{rekapId}": {
+      "schema": { "$ref": "#/entities/RekapPelayanan" },
+      "description": "Transaction collection of daily, monthly, and total service recap metrics."
+    },
+    "/log_aktivitas/{logId}": {
+      "schema": { "$ref": "#/entities/LogAktivitas" },
+      "description": "Transaction collection of append-only audit and verification activity logs."
+    },
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/SequenceCounter" },
+      "description": "Atomic ticket sequence counter for cross-platform numbering."
+    },
+    "/reset_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PasswordResetRequest" },
+      "description": "Forgot-password requests reviewed exclusively by Admin."
     },
     "/applications/{applicationId}": {
-      "schema": { "$ref": "#/entities/LetterApplication" },
-      "description": "Full compact letter application records persisted in Firestore so recaps survive reloads and updates."
+      "schema": { "$ref": "#/entities/PermohonanSurat" },
+      "description": "Legacy applications collection retained with strict access controls."
     }
   }
 }

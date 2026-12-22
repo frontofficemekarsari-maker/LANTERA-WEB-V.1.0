@@ -24,18 +24,31 @@ import {
   SIGNATORIES,
   STATUS_LABELS,
 } from './constants/lantera';
-import { api, setGoogleTokenRefresher, setSessionToken } from './lib/api';
+import { setGoogleTokenRefresher, setSessionToken } from './lib/api';
 import {
   auth,
   connectGoogleDriveForStaff,
   firebaseSignOut,
   getGoogleDriveAccessToken,
+  resolveSessionFromFirebaseUser,
+  signInStaffWithUsernamePassword,
   signInWithGoogleForLantera,
   syncCitizenProfileToFirestore,
   testFirestoreConnection,
 } from './lib/firebase';
+import {
+  listActiveSupervisors,
+  listLogAktivitas,
+  listPermohonanForUser,
+  listPetugasAccounts,
+  listResetRequestsFirestore,
+  resetTrialTransactions,
+  subscribePermohonanForUser,
+  subscribePetugasAccounts,
+} from './lib/firestoreDb';
 import type {
   LetterApplication,
+  LogAktivitasEntry,
   PasswordResetRequest,
   SessionUser,
   SignatoryId,
@@ -59,6 +72,7 @@ export default function App() {
   >([]);
   const [staffList, setStaffList] = useState<StaffAccountSummary[]>([]);
   const [resetRequests, setResetRequests] = useState<PasswordResetRequest[]>([]);
+  const [logAktivitas, setLogAktivitas] = useState<LogAktivitasEntry[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
 
@@ -78,23 +92,40 @@ export default function App() {
     setLoadingData(true);
     setDataError(null);
     try {
-      const [appsRes, supRes] = await Promise.all([
-        api.listApplications(),
-        api.listSupervisors().catch(() => ({ supervisors: [] })),
+      const [apps, supList] = await Promise.all([
+        listPermohonanForUser(activeUser),
+        listActiveSupervisors().catch(() => []),
       ]);
-      setApplications(appsRes.applications);
-      setSupervisors(supRes.supervisors);
+      setApplications(apps);
+      setSupervisors(supList);
+
+      if (activeUser.role === 'ADMIN' || activeUser.role === 'SUPERVISOR' || activeUser.role === 'FRONT_OFFICE') {
+        const logs = await listLogAktivitas(150).catch(() => []);
+        setLogAktivitas(logs);
+      } else {
+        setLogAktivitas([]);
+      }
 
       if (activeUser.role === 'ADMIN') {
-        const [stRes, rstRes] = await Promise.all([
-          api.listStaff(),
-          api.listResetRequests(),
+        const [stRes, rstRes] = await Promise.allSettled([
+          listPetugasAccounts(),
+          listResetRequestsFirestore(),
         ]);
-        setStaffList(stRes.staff);
-        setResetRequests(rstRes.requests);
+        if (stRes.status === 'fulfilled') {
+          setStaffList(stRes.value);
+        } else {
+          setDataError(
+            stRes.reason instanceof Error
+              ? stRes.reason.message
+              : 'Gagal memuat daftar akun petugas dari Firestore.'
+          );
+        }
+        if (rstRes.status === 'fulfilled') {
+          setResetRequests(rstRes.value);
+        }
       }
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Gagal memuat data layanan.');
+      setDataError(err instanceof Error ? err.message : 'Gagal memuat data layanan dari Firestore.');
     } finally {
       setLoadingData(false);
     }
@@ -102,54 +133,74 @@ export default function App() {
 
   const refreshStaffData = useCallback(async () => {
     if (!user || user.role !== 'ADMIN') return;
-    const [stRes, rstRes] = await Promise.all([api.listStaff(), api.listResetRequests()]);
-    setStaffList(stRes.staff);
-    setResetRequests(rstRes.requests);
+    const [stRes, rstRes, supRes, logsRes] = await Promise.allSettled([
+      listPetugasAccounts(),
+      listResetRequestsFirestore(),
+      listActiveSupervisors(),
+      listLogAktivitas(150),
+    ]);
+    if (stRes.status === 'fulfilled') {
+      setStaffList(stRes.value);
+    } else {
+      setDataError(
+        stRes.reason instanceof Error
+          ? stRes.reason.message
+          : 'Gagal memuat ulang daftar akun petugas dari Firestore.'
+      );
+    }
+    if (rstRes.status === 'fulfilled') setResetRequests(rstRes.value);
+    if (supRes.status === 'fulfilled') setSupervisors(supRes.value);
+    if (logsRes.status === 'fulfilled') setLogAktivitas(logsRes.value);
   }, [user]);
+
+  const refreshLogs = useCallback(async () => {
+    if (!user) return;
+    if (user.role === 'ADMIN' || user.role === 'SUPERVISOR' || user.role === 'FRONT_OFFICE') {
+      const logs = await listLogAktivitas(150).catch(() => []);
+      setLogAktivitas(logs);
+    }
+  }, [user]);
+
+  const handleResetTrialData = useCallback(async () => {
+    if (!user || user.role !== 'ADMIN') return;
+    await resetTrialTransactions(user);
+    setApplications([]);
+    setSelectedApp(null);
+    await loadWorkspaceData(user);
+  }, [user, loadWorkspaceData]);
 
   useEffect(() => {
     if (!user) return;
     loadWorkspaceData(user);
   }, [user, loadWorkspaceData]);
 
-  // Real-time Server-Sent Events subscription (single-use ticket)
+  // Real-time Firestore listener (cross-platform AI Studio & Vercel sync)
   useEffect(() => {
     if (!user) return;
-    let source: EventSource | null = null;
-    let cancelled = false;
-
-    api
-      .getEventTicket()
-      .then(({ ticket }) => {
-        if (cancelled || !ticket) return;
-        source = new EventSource(`/api/events?ticket=${encodeURIComponent(ticket)}`);
-        source.addEventListener('applications_updated', () => {
-          api
-            .listApplications()
-            .then((res) => {
-              setApplications(res.applications);
-              setSelectedApp((prev) =>
-                prev ? res.applications.find((a) => a.id === prev.id) || null : null
-              );
-            })
-            .catch(() => {});
-        });
-        source.addEventListener('reset_requests_updated', () => {
-          if (user.role === 'ADMIN') {
-            api
-              .listResetRequests()
-              .then((res) => setResetRequests(res.requests))
-              .catch(() => {});
-          }
-        });
-      })
-      .catch(() => {
-        // Fallback silently if SSE unavailable
-      });
-
+    const unsubscribeApps = subscribePermohonanForUser(
+      user,
+      (items) => {
+        setApplications(items);
+        setSelectedApp((prev) =>
+          prev ? items.find((a) => a.id === prev.id) || null : null
+        );
+      },
+      () => {
+        // Keep previously loaded data if transient snapshot error occurs
+      }
+    );
+    const unsubscribeStaff =
+      user.role === 'ADMIN'
+        ? subscribePetugasAccounts(
+            (items) => setStaffList(items),
+            () => {
+              // Keep previously loaded staff list on transient snapshot error
+            }
+          )
+        : () => {};
     return () => {
-      cancelled = true;
-      source?.close();
+      unsubscribeApps();
+      unsubscribeStaff();
     };
   }, [user]);
 
@@ -157,30 +208,16 @@ export default function App() {
     setAuthBusy(true);
     setAuthError(null);
     try {
-      const res = await api.loginLocal(username, password);
-      setGoogleTokenRefresher(null);
-      setSessionToken(res.token);
-      setUser(res.user);
+      const { idToken, sessionUser } = await signInStaffWithUsernamePassword(username, password);
+      setGoogleTokenRefresher(() =>
+        auth.currentUser ? auth.currentUser.getIdToken(true) : Promise.resolve(null)
+      );
+      setSessionToken(idToken);
+      setUser(sessionUser);
       setDriveConnected(Boolean(getGoogleDriveAccessToken()));
       setSection('DASHBOARD');
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Login gagal.');
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleAdminSetup = async (username: string, password: string, displayName: string) => {
-    setAuthBusy(true);
-    setAuthError(null);
-    try {
-      const res = await api.setupInitialAdmin({ username, password, displayName });
-      setGoogleTokenRefresher(null);
-      setSessionToken(res.token);
-      setUser(res.user);
-      setSection('DASHBOARD');
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Gagal mengaktifkan akun Admin.');
+      setAuthError(err instanceof Error ? err.message : 'Login petugas gagal.');
     } finally {
       setAuthBusy(false);
     }
@@ -191,17 +228,17 @@ export default function App() {
     setAuthError(null);
     try {
       const { user: fbUser, idToken, accessToken } = await signInWithGoogleForLantera();
-      const res = await api.exchangeGoogleToken(idToken);
+      const resolvedUser = await resolveSessionFromFirebaseUser(fbUser);
       setGoogleTokenRefresher(() =>
         auth.currentUser ? auth.currentUser.getIdToken(true) : Promise.resolve(null)
       );
-      setSessionToken(res.token);
-      setUser(res.user);
+      setSessionToken(idToken);
+      setUser(resolvedUser);
       setDriveConnected(Boolean(accessToken));
       syncCitizenProfileToFirestore({
         uid: fbUser.uid,
-        displayName: fbUser.displayName || res.user.displayName,
-        email: fbUser.email || res.user.email || '',
+        displayName: fbUser.displayName || resolvedUser.displayName,
+        email: fbUser.email || resolvedUser.email || '',
       }).catch(() => {});
       setSection('DASHBOARD');
     } catch (err) {
@@ -234,6 +271,9 @@ export default function App() {
     setSelectedApp(null);
     setEditingApp(null);
     setFormOpen(false);
+    setLogAktivitas([]);
+    setStaffList([]);
+    setResetRequests([]);
     setDriveConnected(false);
     try {
       await firebaseSignOut();
@@ -296,7 +336,6 @@ export default function App() {
       <LoginView
         onLocalLogin={handleLocalLogin}
         onGoogleLogin={handleGoogleLogin}
-        onAdminSetup={handleAdminSetup}
         authError={authError}
         clearAuthError={() => setAuthError(null)}
         isBusy={authBusy}
@@ -626,11 +665,15 @@ export default function App() {
           ) : (
             <AdminConsoleView
               mode={section}
+              currentUser={user}
               applications={applications}
               staffList={staffList}
               resetRequests={resetRequests}
+              logAktivitas={logAktivitas}
               isAdmin={user.role === 'ADMIN'}
               onRefreshStaff={refreshStaffData}
+              onRefreshLogs={refreshLogs}
+              onResetTrial={user.role === 'ADMIN' ? handleResetTrialData : undefined}
               onSelectApp={(app) => setSelectedApp(app)}
             />
           )}

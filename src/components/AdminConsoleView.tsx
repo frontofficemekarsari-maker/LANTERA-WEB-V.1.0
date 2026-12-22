@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Check, Download, Plus, RefreshCw, Trash2, UserPlus } from 'lucide-react';
+import { AlertTriangle, Check, Download, History, Plus, RefreshCw, ShieldCheck, Trash2, UserPlus, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
   formatDateTimeId,
@@ -26,10 +26,19 @@ import {
   WILAYAH_DIRECTORY,
   type WilayahOfficial,
 } from '../constants/lantera';
-import { api } from '../lib/api';
+import { sendStaffPasswordResetEmail } from '../lib/firebase';
+import {
+  createPetugasAccount,
+  deletePetugasAccount,
+  resolveResetRequestFirestore,
+  TRIAL_END_LABEL,
+  updatePetugasAccount,
+} from '../lib/firestoreDb';
 import type {
   LetterApplication,
+  LogAktivitasEntry,
   PasswordResetRequest,
+  SessionUser,
   SignatoryId,
   StaffAccountSummary,
   UserRole,
@@ -37,11 +46,15 @@ import type {
 
 interface AdminConsoleViewProps {
   mode: 'REKAP' | 'GRAFIK' | 'AKUN';
+  currentUser: SessionUser;
   applications: LetterApplication[];
   staffList: StaffAccountSummary[];
   resetRequests: PasswordResetRequest[];
+  logAktivitas: LogAktivitasEntry[];
   isAdmin: boolean;
   onRefreshStaff: () => Promise<void>;
+  onRefreshLogs?: () => Promise<void>;
+  onResetTrial?: () => Promise<void>;
   onSelectApp: (app: LetterApplication) => void;
 }
 
@@ -49,11 +62,15 @@ const CHART_COLORS = ['#0F2942', '#1D4ED8', '#047857', '#B45309', '#4338CA', '#0
 
 export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   mode,
+  currentUser,
   applications,
   staffList,
   resetRequests,
+  logAktivitas,
   isAdmin,
   onRefreshStaff,
+  onRefreshLogs,
+  onResetTrial,
   onSelectApp,
 }) => {
   // Recap filters
@@ -76,9 +93,13 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   const [newLingk, setNewLingk] = useState(LINGKUNGAN_OPTIONS[0]);
   const [newSignatory, setNewSignatory] = useState<SignatoryId>('LURAH');
   const [newPhone, setNewPhone] = useState('');
+  const [newEmail, setNewEmail] = useState('');
   const [staffNotice, setStaffNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [resettingUser, setResettingUser] = useState<StaffAccountSummary | null>(null);
-  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [resetTrialOpen, setResetTrialOpen] = useState(false);
+  const [resetTrialConfirmText, setResetTrialConfirmText] = useState('');
+  const [resetTrialBusy, setResetTrialBusy] = useState(false);
   const [dirSearch, setDirSearch] = useState('');
   const [dirFilter, setDirFilter] = useState<'ALL' | 'RW' | 'RT'>('ALL');
 
@@ -210,11 +231,12 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     e.preventDefault();
     setStaffNotice(null);
     try {
-      await api.createStaff({
+      const created = await createPetugasAccount(currentUser, {
         username: newUsername.trim(),
         password: newPassword,
         displayName: newDisplayName.trim(),
         role: newRole,
+        email: newEmail.trim() || undefined,
         rt: newRole === 'KETUA_RT' ? newRt : undefined,
         rw: newRole === 'KETUA_RT' || newRole === 'KETUA_RW' ? newRw : undefined,
         lingkungan: newRole === 'KETUA_RT' || newRole === 'KETUA_RW' ? newLingk : undefined,
@@ -225,9 +247,13 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
       setNewPassword('');
       setNewDisplayName('');
       setNewPhone('');
+      setNewEmail('');
       setShowAddStaff(false);
       await onRefreshStaff();
-      setStaffNotice({ type: 'ok', text: 'Akun petugas berhasil ditambahkan.' });
+      setStaffNotice({
+        type: 'ok',
+        text: `Akun petugas "${created.username}" terkonfirmasi tersimpan di Firebase Auth & server Firestore (koleksi permanen petugas).`,
+      });
     } catch (err) {
       setStaffNotice({
         type: 'err',
@@ -236,27 +262,32 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     }
   };
 
-  const handleSaveResetPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!resettingUser) return;
+  const handleSendResetEmail = async (staff: StaffAccountSummary) => {
+    const targetEmail =
+      staff.email?.trim() ||
+      (staff.authEmail && !staff.authEmail.endsWith('@petugas.lantera.local')
+        ? staff.authEmail
+        : '');
+    if (!targetEmail) return;
     setStaffNotice(null);
     try {
-      await api.updateStaff(resettingUser.id, { newPassword: resetNewPassword });
+      await sendStaffPasswordResetEmail(targetEmail);
       setResettingUser(null);
-      setResetNewPassword('');
-      await onRefreshStaff();
-      setStaffNotice({ type: 'ok', text: 'Kata sandi akun berhasil diperbarui.' });
+      setStaffNotice({
+        type: 'ok',
+        text: `Tautan reset kata sandi Firebase Auth telah dikirim ke ${targetEmail}.`,
+      });
     } catch (err) {
       setStaffNotice({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Gagal mereset kata sandi.',
+        text: err instanceof Error ? err.message : 'Gagal mengirim tautan reset kata sandi.',
       });
     }
   };
 
   const handleToggleActive = async (staff: StaffAccountSummary) => {
     try {
-      await api.updateStaff(staff.id, { active: !staff.active });
+      await updatePetugasAccount(currentUser, staff.id, { active: !staff.active });
       await onRefreshStaff();
     } catch (err) {
       setStaffNotice({
@@ -267,10 +298,14 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   };
 
   const handleDeleteStaff = async (staff: StaffAccountSummary) => {
-    if (!window.confirm(`Hapus akun ${staff.username} (${staff.displayName})?`)) return;
     try {
-      await api.deleteStaff(staff.id);
+      await deletePetugasAccount(currentUser, staff.id);
+      setConfirmDeleteId(null);
       await onRefreshStaff();
+      setStaffNotice({
+        type: 'ok',
+        text: `Profil petugas ${staff.username} berhasil dihapus dari koleksi petugas.`,
+      });
     } catch (err) {
       setStaffNotice({
         type: 'err',
@@ -281,13 +316,36 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
   const handleResolveReset = async (reqId: string) => {
     try {
-      await api.resolveResetRequest(reqId);
+      await resolveResetRequestFirestore(currentUser, reqId);
       await onRefreshStaff();
     } catch (err) {
       setStaffNotice({
         type: 'err',
         text: err instanceof Error ? err.message : 'Gagal menandai permintaan selesai.',
       });
+    }
+  };
+
+  const handleConfirmResetTrial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onResetTrial || resetTrialConfirmText.trim().toUpperCase() !== 'RESET') return;
+    setResetTrialBusy(true);
+    setStaffNotice(null);
+    try {
+      await onResetTrial();
+      setResetTrialOpen(false);
+      setResetTrialConfirmText('');
+      setStaffNotice({
+        type: 'ok',
+        text: 'Data uji coba (permohonan, rekap, log_aktivitas, dan penghitung tiket) berhasil direset. Seluruh akun permanen petugas tetap aman.',
+      });
+    } catch (err) {
+      setStaffNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal mereset data uji coba.',
+      });
+    } finally {
+      setResetTrialBusy(false);
     }
   };
 
@@ -416,9 +474,11 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-bold text-slate-900">Manajemen Akun Petugas</h3>
-              <p className="text-xs text-slate-500">
-                Kelola akun Ketua RT, Ketua RW, Front Office, Supervisor, dan Admin.
+              <h3 className="text-base font-bold text-slate-900">
+                Manajemen Akun Petugas (Koleksi Permanen: <span className="font-mono">petugas</span>)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Menyimpan permanen akun Admin, Ketua RT, Ketua RW, Front Office, dan Supervisor. Tidak ikut terhapus saat data uji coba direset.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -465,8 +525,8 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
               <input
                 type="password"
                 required
-                minLength={4}
-                placeholder="Password (min. 4 karakter)"
+                minLength={6}
+                placeholder="Password (min. 6 karakter)"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
@@ -552,6 +612,13 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 onChange={(e) => setNewPhone(e.target.value)}
                 className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
               />
+              <input
+                type="email"
+                placeholder="Email pemulihan (opsional)"
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+              />
 
               <div className="sm:col-span-2 lg:col-span-4 flex justify-end gap-2 pt-1">
                 <button
@@ -573,36 +640,44 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
           )}
 
           {resettingUser && (
-            <form
-              onSubmit={handleSaveResetPassword}
-              className="p-4 bg-amber-50 border-b border-amber-200 flex flex-wrap items-center gap-3"
-            >
-              <span className="text-xs text-amber-900 font-semibold">
-                Reset sandi untuk {resettingUser.username}:
-              </span>
-              <input
-                type="password"
-                required
-                minLength={4}
-                placeholder="Password baru (min. 4 karakter)"
-                value={resetNewPassword}
-                onChange={(e) => setResetNewPassword(e.target.value)}
-                className="px-3 py-1.5 text-xs bg-white border border-amber-300 rounded-lg"
-              />
-              <button
-                type="submit"
-                className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-800 rounded-lg"
-              >
-                Simpan Sandi
-              </button>
-              <button
-                type="button"
-                onClick={() => setResettingUser(null)}
-                className="px-3 py-1.5 text-xs text-amber-900"
-              >
-                Batal
-              </button>
-            </form>
+            <div className="p-4 bg-amber-50 border-b border-amber-200 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs text-amber-950 font-semibold">
+                  Reset Kata Sandi — {resettingUser.username} ({resettingUser.displayName})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setResettingUser(null)}
+                  className="text-xs font-medium text-amber-900 hover:underline"
+                >
+                  Tutup
+                </button>
+              </div>
+              {resettingUser.email ||
+              (resettingUser.authEmail &&
+                !resettingUser.authEmail.endsWith('@petugas.lantera.local')) ? (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs text-amber-900">
+                    Kirim tautan reset sandi resmi Firebase Auth ke{' '}
+                    <span className="font-mono font-semibold">
+                      {resettingUser.email || resettingUser.authEmail}
+                    </span>
+                    .
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleSendResetEmail(resettingUser)}
+                    className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-800 rounded-lg hover:bg-amber-900"
+                  >
+                    Kirim Email Reset
+                  </button>
+                </div>
+              ) : (
+                <p className="text-xs text-amber-900 leading-relaxed">
+                  Pada paket Starter Tier, password akun internal ({resettingUser.authEmail || `${resettingUser.username}@petugas.lantera.local`}) dikelola langsung oleh Firebase Auth. Admin dapat menghapus &amp; membuat ulang akun ini, atau mereset sandinya melalui <strong>Firebase Console → Authentication → Users</strong> pada proyek <span className="font-mono">gen-lang-client-0003579823</span>.
+                </p>
+              )}
+            </div>
           )}
 
           <div className="overflow-x-auto">
@@ -640,10 +715,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                     <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
                       <button
                         type="button"
-                        onClick={() => {
-                          setResettingUser(s);
-                          setResetNewPassword('');
-                        }}
+                        onClick={() => setResettingUser(s)}
                         className="text-blue-700 hover:underline font-medium"
                       >
                         Reset Sandi
@@ -655,14 +727,33 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                       >
                         {s.active ? 'Nonaktifkan' : 'Aktifkan'}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteStaff(s)}
-                        className="text-red-600 hover:text-red-800 inline-flex items-center align-middle"
-                        title="Hapus akun"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {confirmDeleteId === s.id ? (
+                        <span className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteStaff(s)}
+                            className="px-2 py-0.5 text-[11px] font-semibold text-white bg-red-700 rounded"
+                          >
+                            Hapus
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-1.5 py-0.5 text-[11px] text-slate-600"
+                          >
+                            Batal
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(s.id)}
+                          className="text-red-600 hover:text-red-800 inline-flex items-center align-middle"
+                          title="Hapus akun"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -828,6 +919,95 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
             </table>
           </div>
         </section>
+
+        {/* Safe Trial Data Reset Section */}
+        <section className="bg-white border border-amber-200 rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
+          <div className="max-w-2xl">
+            <div className="flex items-center gap-2 text-slate-900 font-bold text-base">
+              <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0" />
+              <span>Periode Uji Coba s.d. {TRIAL_END_LABEL} &amp; Reset Data Transaksi</span>
+            </div>
+            <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+              Tombol ini <strong>HANYA</strong> menghapus koleksi transaksi (<span className="font-mono">permohonan</span>, <span className="font-mono">rekap</span>, <span className="font-mono">log_aktivitas</span>) dan mengembalikan nomor urut tiket ke 001. Koleksi permanen (<span className="font-mono">petugas</span>, Admin, Ketua RT, Ketua RW, Front Office, dan Supervisor) <strong>tetap aman dan tidak terhapus</strong>.
+            </p>
+          </div>
+          {onResetTrial && (
+            <button
+              type="button"
+              onClick={() => {
+                setResetTrialConfirmText('');
+                setResetTrialOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-700 rounded-lg hover:bg-red-800 whitespace-nowrap"
+            >
+              <AlertTriangle className="w-4 h-4" />
+              Reset Data Uji Coba
+            </button>
+          )}
+        </section>
+
+        {resetTrialOpen && (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+            <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl p-6">
+              <div className="flex items-start justify-between gap-4 mb-3">
+                <div className="flex items-center gap-2 text-red-700">
+                  <AlertTriangle className="w-5 h-5 shrink-0" />
+                  <h3 className="text-base font-bold text-slate-900">
+                    Konfirmasi Reset Data Uji Coba
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setResetTrialOpen(false)}
+                  className="p-1 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed mb-4">
+                Tindakan ini akan menghapus permanen seluruh dokumen pada koleksi transaksi:{' '}
+                <strong className="font-mono text-slate-900">permohonan</strong>,{' '}
+                <strong className="font-mono text-slate-900">rekap</strong>, dan{' '}
+                <strong className="font-mono text-slate-900">log_aktivitas</strong>. Akun permanen di koleksi{' '}
+                <strong className="font-mono text-emerald-700">petugas</strong> tidak akan tersentuh.
+              </p>
+              <form onSubmit={handleConfirmResetTrial} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Ketik <span className="font-mono text-red-700">RESET</span> untuk melanjutkan
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={resetTrialConfirmText}
+                    onChange={(e) => setResetTrialConfirmText(e.target.value)}
+                    placeholder="RESET"
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-600"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={resetTrialBusy}
+                    onClick={() => setResetTrialOpen(false)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={
+                      resetTrialBusy || resetTrialConfirmText.trim().toUpperCase() !== 'RESET'
+                    }
+                    className="px-4 py-2 text-xs font-semibold text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-50"
+                  >
+                    {resetTrialBusy ? 'Menghapus Transaksi...' : 'Reset Data Transaksi'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -1031,6 +1211,71 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                         <span className="text-slate-400">Belum</span>
                       )}
                     </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Activity Log Table from Firestore `log_aktivitas` */}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <History className="w-4 h-4 text-slate-600" />
+            <h3 className="text-sm font-bold text-slate-900">
+              Log Aktivitas Terbaru (<span className="font-mono text-xs">log_aktivitas</span>)
+            </h3>
+          </div>
+          {onRefreshLogs && (
+            <button
+              type="button"
+              onClick={onRefreshLogs}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
+            >
+              <RefreshCw className="w-3 h-3" />
+              Muat Ulang
+            </button>
+          )}
+        </div>
+        <div className="overflow-x-auto max-h-80 overflow-y-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
+              <tr>
+                <th className="px-4 py-2.5 font-semibold">Waktu</th>
+                <th className="px-4 py-2.5 font-semibold">Pelaku</th>
+                <th className="px-4 py-2.5 font-semibold">Aksi</th>
+                <th className="px-4 py-2.5 font-semibold">Tiket / Kode</th>
+                <th className="px-4 py-2.5 font-semibold">Catatan</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {logAktivitas.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                    Belum ada catatan aktivitas di Firestore.
+                  </td>
+                </tr>
+              ) : (
+                logAktivitas.map((entry) => (
+                  <tr key={entry.id} className="hover:bg-slate-50">
+                    <td className="px-4 py-2.5 font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                      {formatDateTimeId(entry.timestampIso)}
+                    </td>
+                    <td className="px-4 py-2.5 text-slate-800 whitespace-nowrap">
+                      <span className="font-semibold">{entry.actorName}</span>{' '}
+                      <span className="text-slate-500">({ROLE_LABELS[entry.actorRole]})</span>
+                    </td>
+                    <td className="px-4 py-2.5 font-mono text-slate-700 whitespace-nowrap">
+                      {entry.action}
+                      {entry.isBypass ? ' (BYPASS)' : ''}
+                    </td>
+                    <td className="px-4 py-2.5 font-mono text-slate-600 whitespace-nowrap">
+                      {entry.ticketNumber || '-'}
+                      {entry.letterCode ? ` · ${entry.letterCode}` : ''}
+                    </td>
+                    <td className="px-4 py-2.5 text-slate-600">{entry.note || '-'}</td>
                   </tr>
                 ))
               )}

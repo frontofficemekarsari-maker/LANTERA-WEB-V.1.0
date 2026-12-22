@@ -18,6 +18,7 @@ import {
 } from '../constants/lantera';
 import type { AttachmentCategory, LetterApplication } from '../types/lantera';
 import { api } from './api';
+import { getLocalAttachmentBlob } from './firestoreDb';
 
 const A4_SHORT_MM = 210;
 const A4_LONG_MM = 297;
@@ -1085,7 +1086,9 @@ export async function generateMergedArchivePdf(app: LetterApplication): Promise<
 
   for (const att of orderedAttachments) {
     try {
-      const blob = await api.fetchAttachmentBlob(app.id, att.id);
+      const blob =
+        getLocalAttachmentBlob(app.id, att.id) ||
+        (await api.fetchAttachmentBlob(app.id, att.id));
       const bytes = new Uint8Array(await blob.arrayBuffer());
 
       if (att.mimeType === 'application/pdf') {

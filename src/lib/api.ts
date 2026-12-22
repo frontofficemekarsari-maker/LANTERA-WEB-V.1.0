@@ -11,16 +11,25 @@ import type {
 
 // Session token held strictly in JS memory (never localStorage/sessionStorage).
 let memoryToken: string | null = null;
+let googleTokenRefresher: (() => Promise<string | null>) | null = null;
 
 export function setSessionToken(token: string | null): void {
   memoryToken = token;
+}
+
+export function setGoogleTokenRefresher(fn: (() => Promise<string | null>) | null): void {
+  googleTokenRefresher = fn;
 }
 
 export function getSessionToken(): string | null {
   return memoryToken;
 }
 
-async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+async function apiFetch<T>(
+  url: string,
+  options: RequestInit = {},
+  allowRetry = true
+): Promise<T> {
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string> | undefined),
   };
@@ -31,6 +40,18 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
     headers['Content-Type'] = 'application/json';
   }
   const res = await fetch(url, { ...options, headers });
+  if (
+    res.status === 401 &&
+    allowRetry &&
+    googleTokenRefresher &&
+    !url.startsWith('/api/auth/')
+  ) {
+    const refreshed = await googleTokenRefresher().catch(() => null);
+    if (refreshed) {
+      memoryToken = refreshed;
+      return apiFetch<T>(url, options, false);
+    }
+  }
   const text = await res.text();
   let data: any = {};
   try {

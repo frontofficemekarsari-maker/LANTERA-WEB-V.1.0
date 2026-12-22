@@ -24,8 +24,9 @@ import {
   SIGNATORIES,
   STATUS_LABELS,
 } from './constants/lantera';
-import { api, setSessionToken } from './lib/api';
+import { api, setGoogleTokenRefresher, setSessionToken } from './lib/api';
 import {
+  auth,
   connectGoogleDriveForStaff,
   firebaseSignOut,
   getGoogleDriveAccessToken,
@@ -120,7 +121,7 @@ export default function App() {
     api
       .getEventTicket()
       .then(({ ticket }) => {
-        if (cancelled) return;
+        if (cancelled || !ticket) return;
         source = new EventSource(`/api/events?ticket=${encodeURIComponent(ticket)}`);
         source.addEventListener('applications_updated', () => {
           api
@@ -157,6 +158,7 @@ export default function App() {
     setAuthError(null);
     try {
       const res = await api.loginLocal(username, password);
+      setGoogleTokenRefresher(null);
       setSessionToken(res.token);
       setUser(res.user);
       setDriveConnected(Boolean(getGoogleDriveAccessToken()));
@@ -173,6 +175,7 @@ export default function App() {
     setAuthError(null);
     try {
       const res = await api.setupInitialAdmin({ username, password, displayName });
+      setGoogleTokenRefresher(null);
       setSessionToken(res.token);
       setUser(res.user);
       setSection('DASHBOARD');
@@ -189,6 +192,9 @@ export default function App() {
     try {
       const { user: fbUser, idToken, accessToken } = await signInWithGoogleForLantera();
       const res = await api.exchangeGoogleToken(idToken);
+      setGoogleTokenRefresher(() =>
+        auth.currentUser ? auth.currentUser.getIdToken(true) : Promise.resolve(null)
+      );
       setSessionToken(res.token);
       setUser(res.user);
       setDriveConnected(Boolean(accessToken));
@@ -221,6 +227,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    setGoogleTokenRefresher(null);
     setSessionToken(null);
     setUser(null);
     setApplications([]);

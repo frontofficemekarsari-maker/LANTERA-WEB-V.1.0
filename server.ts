@@ -47,10 +47,41 @@ if (!firebaseApiKey) {
   }
 }
 
-const SESSION_SECRET =
-  process.env.LANTERA_SESSION_SECRET && process.env.LANTERA_SESSION_SECRET.trim().length >= 16
-    ? process.env.LANTERA_SESSION_SECRET.trim()
-    : crypto.randomBytes(32).toString('hex');
+function resolveSessionSecret(): { secret: string; stableAcrossInstances: boolean } {
+  const candidates = [
+    process.env.LANTERA_SESSION_SECRET,
+    process.env.SESSION_SECRET,
+    process.env.JWT_SECRET,
+  ];
+  for (const val of candidates) {
+    if (typeof val === 'string' && val.trim().length >= 16) {
+      return { secret: val.trim(), stableAcrossInstances: true };
+    }
+  }
+  const adminPw = (process.env.LANTERA_ADMIN_PASSWORD || '').trim();
+  if (adminPw.length >= 4) {
+    return {
+      secret: crypto.createHmac('sha256', adminPw).update('lantera-session-key-v1').digest('hex'),
+      stableAcrossInstances: true,
+    };
+  }
+  const vercelProjectId = (process.env.VERCEL_PROJECT_ID || '').trim();
+  const vercelOrgId = (process.env.VERCEL_ORG_ID || '').trim();
+  if (IS_VERCEL && (vercelProjectId || vercelOrgId)) {
+    const material = `${vercelOrgId}:${vercelProjectId}:${process.env.VERCEL_ENV || 'production'}:lantera-v1`;
+    return {
+      secret: crypto.createHash('sha256').update(material).digest('hex'),
+      stableAcrossInstances: true,
+    };
+  }
+  return {
+    secret: crypto.randomBytes(32).toString('hex'),
+    stableAcrossInstances: !IS_VERCEL,
+  };
+}
+
+const { secret: SESSION_SECRET, stableAcrossInstances: HAS_STABLE_SESSION_SECRET } =
+  resolveSessionSecret();
 
 const ENV_ADMIN_USERNAME = (process.env.LANTERA_ADMIN_USERNAME || 'Admin').trim();
 const ENV_ADMIN_PASSWORD = (process.env.LANTERA_ADMIN_PASSWORD || '').trim();
@@ -415,16 +446,85 @@ function canUserReadApplication(session: SessionPayload, app: StoredApplication)
   return false;
 }
 
-function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+const verifiedGoogleTokenCache = new Map<
+  string,
+  { session: SessionPayload; cacheUntil: number }
+>();
+
+async function verifyFirebaseIdToken(idToken: string): Promise<SessionPayload | null> {
+  if (!firebaseApiKey || idToken.split('.').length !== 3) return null;
+  const key = crypto.createHash('sha256').update(idToken).digest('hex');
+  const cached = verifiedGoogleTokenCache.get(key);
+  if (cached && cached.cacheUntil > Date.now() && cached.session.exp > Date.now()) {
+    return cached.session;
+  }
+  try {
+    const verifyRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    if (!verifyRes.ok) return null;
+    const verifyData = (await verifyRes.json()) as {
+      users?: {
+        localId: string;
+        email?: string;
+        displayName?: string;
+        emailVerified?: boolean;
+      }[];
+    };
+    const fbUser = verifyData.users?.[0];
+    if (!fbUser || !fbUser.localId || !fbUser.email) return null;
+    const isBootstrapAdmin =
+      fbUser.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase() &&
+      fbUser.emailVerified === true;
+    const session: SessionPayload = {
+      id: fbUser.localId,
+      username: fbUser.email,
+      displayName: fbUser.displayName || fbUser.email.split('@')[0],
+      role: isBootstrapAdmin ? 'ADMIN' : 'WARGA',
+      email: fbUser.email,
+      authProvider: 'GOOGLE',
+      exp: Date.now() + 55 * 60 * 1000,
+    };
+    if (verifiedGoogleTokenCache.size > 200) {
+      verifiedGoogleTokenCache.clear();
+    }
+    verifiedGoogleTokenCache.set(key, {
+      session,
+      cacheUntil: Date.now() + 60 * 1000,
+    });
+    return session;
+  } catch {
+    return null;
+  }
+}
+
+async function requireAuth(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   const header = req.headers.authorization || '';
   if (!header.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Sesi login diperlukan. Silakan masuk terlebih dahulu.' });
     return;
   }
   const token = header.slice(7).trim();
-  const payload = verifyToken(token);
+  let payload = verifyToken(token);
+  if (!payload && token.split('.').length === 3) {
+    payload = await verifyFirebaseIdToken(token);
+  }
   if (!payload) {
-    res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan login ulang.' });
+    res.status(401).json({
+      error:
+        IS_VERCEL && !HAS_STABLE_SESSION_SECRET
+          ? 'Konfigurasi LANTERA_SESSION_SECRET belum diatur di Vercel Environment Variables. Tambahkan LANTERA_SESSION_SECRET (min. 16 karakter) lalu redeploy.'
+          : 'Sesi tidak valid atau telah berakhir. Silakan login ulang.',
+    });
     return;
   }
   req.session = payload;
@@ -722,46 +822,19 @@ app.post('/api/auth/google-session', async (req, res) => {
     return;
   }
   try {
-    const verifyRes = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idToken }),
-      }
-    );
-    if (!verifyRes.ok) {
+    const fbSession = await verifyFirebaseIdToken(idToken);
+    if (!fbSession) {
       res.status(401).json({ error: 'Verifikasi akun Google gagal. Silakan masuk ulang.' });
       return;
     }
-    const verifyData = (await verifyRes.json()) as {
-      users?: {
-        localId: string;
-        email?: string;
-        displayName?: string;
-        emailVerified?: boolean;
-      }[];
-    };
-    const fbUser = verifyData.users?.[0];
-    if (!fbUser || !fbUser.localId || !fbUser.email) {
-      res.status(401).json({ error: 'Data akun Google tidak lengkap.' });
-      return;
-    }
-    const isBootstrapAdmin =
-      fbUser.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase() &&
-      fbUser.emailVerified === true;
-
     const session: SessionPayload = {
-      id: fbUser.localId,
-      username: fbUser.email,
-      displayName: fbUser.displayName || fbUser.email.split('@')[0],
-      role: isBootstrapAdmin ? 'ADMIN' : 'WARGA',
-      email: fbUser.email,
-      authProvider: 'GOOGLE',
+      ...fbSession,
       exp: Date.now() + 12 * 60 * 60 * 1000,
     };
     res.json({
-      token: signToken(session),
+      // On serverless deployments without a shared secret env var, return the Google-signed
+      // Firebase ID token directly so every serverless instance verifies it independently.
+      token: IS_VERCEL && !HAS_STABLE_SESSION_SECRET ? idToken : signToken(session),
       user: { ...session, exp: undefined },
     });
   } catch {
@@ -802,12 +875,20 @@ app.post('/api/auth/forgot-password', (req, res) => {
 
 // Single-use SSE stream ticket so Bearer tokens never appear in URLs
 app.post('/api/events/ticket', requireAuth, (req: AuthenticatedRequest, res) => {
+  if (IS_VERCEL) {
+    res.json({ ticket: '', disabled: true });
+    return;
+  }
   const ticket = crypto.randomBytes(24).toString('hex');
   sseTickets.set(ticket, { session: req.session!, exp: Date.now() + 30_000 });
   res.json({ ticket });
 });
 
 app.get('/api/events', (req, res) => {
+  if (IS_VERCEL) {
+    res.status(204).end();
+    return;
+  }
   const ticket = typeof req.query.ticket === 'string' ? req.query.ticket : '';
   const entry = sseTickets.get(ticket);
   sseTickets.delete(ticket);

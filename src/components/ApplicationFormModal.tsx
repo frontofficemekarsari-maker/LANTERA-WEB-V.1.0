@@ -171,6 +171,10 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     'checking'
   );
   const [usbScanningCat, setUsbScanningCat] = useState<AttachmentCategory | null>(null);
+  const usbScanInFlightRef = useRef(false);
+  const [liveUploadedAttachments, setLiveUploadedAttachments] = useState<
+    Partial<Record<AttachmentCategory, AttachmentMeta>>
+  >({});
   const [dragOverCat, setDragOverCat] = useState<AttachmentCategory | null>(null);
   const [uploadFeedback, setUploadFeedback] = useState<{
     cat: AttachmentCategory;
@@ -460,15 +464,18 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
   }, [letterCode, anakSameAddr, usahaSameAddr, currentDomisiliFull]);
 
   const showUploadFeedback = useCallback(
-    (cat: AttachmentCategory, message: string, isError = false) => {
+    (cat: AttachmentCategory, message: string, isError = false, autoClearMs: number | null = 4500) => {
       if (feedbackTimerRef.current !== null) {
         window.clearTimeout(feedbackTimerRef.current);
+        feedbackTimerRef.current = null;
       }
       setUploadFeedback({ cat, message, isError });
-      feedbackTimerRef.current = window.setTimeout(() => {
-        setUploadFeedback((prev) => (prev?.cat === cat ? null : prev));
-        feedbackTimerRef.current = null;
-      }, 4500);
+      if (autoClearMs !== null) {
+        feedbackTimerRef.current = window.setTimeout(() => {
+          setUploadFeedback((prev) => (prev?.cat === cat ? null : prev));
+          feedbackTimerRef.current = null;
+        }, autoClearMs);
+      }
     },
     []
   );
@@ -565,48 +572,110 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
 
   const handleUsbDirectScan = useCallback(
     async (cat: AttachmentCategory) => {
-      if (usbScanningCat) return;
+      if (usbScanInFlightRef.current || usbScanningCat) return;
+      usbScanInFlightRef.current = true;
       setUsbScanningCat(cat);
       setError(null);
-      showUploadFeedback(cat, 'Sedang Memindai...');
+      showUploadFeedback(cat, 'Sedang Memindai...', false, null);
 
       try {
         const res = await fetch('http://127.0.0.1:8765/scan', {
           method: 'POST',
+          cache: 'no-store',
         });
         if (!res.ok) {
           throw new Error(`Scanner merespons dengan status ${res.status}.`);
         }
 
         const contentType = (res.headers.get('content-type') || '').toLowerCase();
-        const rawBlob = await res.blob();
-        if (!rawBlob || rawBlob.size === 0) {
-          throw new Error('Hasil pemindaian kosong. Pastikan dokumen sudah diletakkan di scanner.');
-        }
-        if (
-          contentType &&
-          !contentType.includes('application/pdf') &&
-          !contentType.includes('application/octet-stream')
-        ) {
-          throw new Error('Respons scanner bukan berupa file PDF (application/pdf).');
+        let pdfBytes: Uint8Array;
+
+        if (contentType.includes('application/json')) {
+          const json = (await res.json()) as Record<string, unknown>;
+          const rawB64 = String(
+            json.pdfBase64 || json.base64 || json.pdf || json.data || ''
+          )
+            .replace(/^data:application\/pdf;base64,/i, '')
+            .replace(/\s+/g, '');
+          if (!rawB64) {
+            throw new Error('Respons JSON scanner tidak berisi data PDF base64.');
+          }
+          const binaryStr = window.atob(rawB64);
+          pdfBytes = new Uint8Array(binaryStr.length);
+          for (let i = 0; i < binaryStr.length; i += 1) {
+            pdfBytes[i] = binaryStr.charCodeAt(i);
+          }
+        } else {
+          if (
+            contentType &&
+            !contentType.includes('application/pdf') &&
+            !contentType.includes('application/octet-stream')
+          ) {
+            throw new Error('Respons scanner bukan berupa file PDF (application/pdf).');
+          }
+          const buffer = await res.arrayBuffer();
+          pdfBytes = new Uint8Array(buffer);
         }
 
-        const pdfBlob =
-          rawBlob.type === 'application/pdf'
-            ? rawBlob
-            : new Blob([rawBlob], { type: 'application/pdf' });
+        if (pdfBytes.byteLength === 0) {
+          throw new Error(
+            'Hasil scan kosong atau terblokir ekstensi pengunduh (seperti IDM). Pastikan dokumen ada di scanner dan nonaktifkan intersepsi IDM untuk 127.0.0.1.'
+          );
+        }
+        if (pdfBytes.byteLength > 5 * 1024 * 1024) {
+          throw new Error('Ukuran hasil scan PDF melebihi batas maksimal 5 MB.');
+        }
+
         const now = new Date();
         const pad = (n: number) => String(n).padStart(2, '0');
         const timestamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(
           now.getHours()
         )}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-        const scannedFile = new File([pdfBlob], `Scan_Dokumen_${timestamp}.pdf`, {
+        const fileName = `Scan_Dokumen_${timestamp}.pdf`;
+        const arrayBufCopy = pdfBytes.slice().buffer;
+        const scannedFile = new File([arrayBufCopy], fileName, {
           type: 'application/pdf',
           lastModified: Date.now(),
         });
 
         setUsbScannerStatus('ready');
-        handleFilePick(cat, scannedFile, 'Dokumen berhasil dipindai langsung (USB).');
+
+        if (editingApp?.id) {
+          showUploadFeedback(cat, 'Mengunggah hasil scan otomatis...', false, null);
+          const base64 = await fileToBase64(scannedFile);
+          const attRes = await api.uploadAttachment(editingApp.id, {
+            category: cat,
+            fileName: scannedFile.name,
+            mimeType: 'application/pdf',
+            contentBase64: base64,
+          });
+          setPendingFiles((prev) => {
+            const next = { ...prev };
+            delete next[cat];
+            return next;
+          });
+          setLiveUploadedAttachments((prev) => ({ ...prev, [cat]: attRes.attachment }));
+          showUploadFeedback(
+            cat,
+            `Hasil scan (${fileName}) berhasil diunggah otomatis.`,
+            false,
+            null
+          );
+        } else {
+          const accepted = handleFilePick(
+            cat,
+            scannedFile,
+            `Hasil scan (${fileName}) otomatis masuk daftar unggahan & siap dikirim.`
+          );
+          if (accepted) {
+            showUploadFeedback(
+              cat,
+              `Hasil scan (${fileName}) otomatis masuk daftar unggahan.`,
+              false,
+              null
+            );
+          }
+        }
       } catch (err) {
         const isConnectionError =
           err instanceof TypeError ||
@@ -615,8 +684,9 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
           setUsbScannerStatus('offline');
           showUploadFeedback(
             cat,
-            'File jalankan_scanner.bat belum dijalankan di komputer ini.',
-            true
+            'File jalankan_scanner.bat belum dijalankan atau respons diblokir browser/IDM.',
+            true,
+            null
           );
         } else {
           showUploadFeedback(
@@ -624,14 +694,16 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
             err instanceof Error
               ? err.message
               : 'Gagal memindai dokumen dari scanner lokal.',
-            true
+            true,
+            null
           );
         }
       } finally {
+        usbScanInFlightRef.current = false;
         setUsbScanningCat(null);
       }
     },
-    [handleFilePick, showUploadFeedback, usbScanningCat]
+    [editingApp, handleFilePick, showUploadFeedback, usbScanningCat]
   );
 
   const closePreview = () => {
@@ -2171,7 +2243,9 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
               {ATTACHMENT_CATEGORIES.map((cat) => {
                 const info = getAttachmentInfo(cat, letterCode);
                 const picked = pendingFiles[cat];
-                const existing = editingApp?.attachments.find((a) => a.category === cat);
+                const existing =
+                  liveUploadedAttachments[cat] ||
+                  editingApp?.attachments.find((a) => a.category === cat);
                 const hasFile = Boolean(picked || existing);
                 const isDragOver = dragOverCat === cat;
                 const feedback = uploadFeedback?.cat === cat ? uploadFeedback : null;

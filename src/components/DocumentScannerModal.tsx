@@ -37,6 +37,7 @@ interface ScannedPage {
 const A4_PT_W = 595.28;
 const A4_PT_H = 841.89;
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const LOCAL_SCANNER_URL = 'http://127.0.0.1:8765/scan';
 
 function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -77,7 +78,6 @@ async function renderProcessedCanvas(
   const factor = contrast / 100;
 
   if (filter === 'bw') {
-    // High-contrast crisp black & white document scan
     const thresholdBias = 128 - (contrast - 125) * 0.45;
     for (let i = 0; i < data.length; i += 4) {
       const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
@@ -146,6 +146,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
   const [pages, setPages] = useState<ScannedPage[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [processing, setProcessing] = useState(false);
+  const [usbScanning, setUsbScanning] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
   const pagesRef = useRef<ScannedPage[]>([]);
@@ -170,7 +171,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         setStarting(false);
         setCameraError(
-          'Browser ini tidak mendukung akses kamera langsung. Gunakan tombol Pilih File Hasil Scan.'
+          'Browser ini tidak mendukung akses kamera langsung. Gunakan tombol Scan Langsung (USB) atau Pilih File Hasil Scan.'
         );
         return;
       }
@@ -192,6 +193,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
             audio: false,
           });
         }
+
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
@@ -200,8 +202,8 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
       } catch (err) {
         const msg =
           err instanceof DOMException && err.name === 'NotAllowedError'
-            ? 'Izin kamera ditolak. Izinkan akses kamera di browser atau pilih file hasil scan dari komputer.'
-            : 'Kamera tidak tersedia atau sedang dipakai aplikasi lain. Anda juga dapat memilih file hasil scan.';
+            ? 'Izin kamera ditolak. Izinkan akses kamera di browser, gunakan Scan Langsung (USB), atau pilih file hasil scan.'
+            : 'Kamera tidak tersedia atau sedang dipakai aplikasi lain. Anda dapat menggunakan Scan Langsung (USB) atau memilih file hasil scan.';
         setCameraError(msg);
       } finally {
         setStarting(false);
@@ -239,6 +241,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
       const canvas = await renderProcessedCanvas(sourceDataUrl, 0, defaultFilter, defaultContrast);
       const blob = await canvasToJpegBlob(canvas, 0.86);
       const processedUrl = URL.createObjectURL(blob);
+
       const newPage: ScannedPage = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         sourceDataUrl,
@@ -249,6 +252,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
         width: canvas.width,
         height: canvas.height,
       };
+
       setPages((prev) => {
         const next = [...prev, newPage];
         setSelectedIndex(next.length - 1);
@@ -284,21 +288,70 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
     const file = e.target.files?.[0];
     e.currentTarget.value = '';
     if (!file) return;
+
     if (file.type === 'application/pdf') {
       stopStream();
       onScanComplete(file, 'File PDF hasil scan berhasil dimasukkan.');
       onClose();
       return;
     }
+
     if (!file.type.startsWith('image/')) {
       setExportError('Pilih file gambar (JPG/PNG) atau PDF hasil scan.');
       return;
     }
+
     const reader = new FileReader();
     reader.onload = () => {
       void appendSourceDataUrl(String(reader.result));
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleScanUsbDirect = async () => {
+    if (usbScanning || processing) return;
+    setUsbScanning(true);
+    setExportError(null);
+
+    try {
+      const res = await fetch(LOCAL_SCANNER_URL, {
+        method: 'POST',
+        cache: 'no-store',
+      });
+
+      if (!res.ok) {
+        throw new Error(`Scan USB gagal (HTTP ${res.status}). Pastikan jalankan_scanner.bat aktif.`);
+      }
+
+      const blob = await res.blob();
+      if (blob.size > MAX_UPLOAD_BYTES) {
+        throw new Error('Ukuran hasil scan melebihi batas 5 MB.');
+      }
+
+      const isPdf =
+        blob.type === 'application/pdf' ||
+        Boolean(res.headers.get('content-type')?.includes('pdf'));
+      const ext = isPdf ? 'pdf' : 'jpg';
+      const mime = isPdf ? 'application/pdf' : 'image/jpeg';
+      const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+
+      const file = new File([blob], `scan_${sanitizeFileSlug(title)}_${ts}.${ext}`, {
+        type: mime,
+        lastModified: Date.now(),
+      });
+
+      stopStream();
+      onScanComplete(file, 'Hasil scan USB langsung masuk ke kolom unggah.');
+      onClose();
+    } catch (err) {
+      setExportError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal terhubung ke scanner USB lokal. Pastikan jalankan_scanner.bat aktif.'
+      );
+    } finally {
+      setUsbScanning(false);
+    }
   };
 
   const activePage = pages[selectedIndex] || null;
@@ -308,6 +361,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
   ) => {
     const target = pages[selectedIndex];
     if (!target) return;
+
     const nextRotation = patch.rotation ?? target.rotation;
     const nextFilter = patch.filter ?? target.filter;
     const nextContrast = patch.contrast ?? target.contrast;
@@ -323,6 +377,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
       );
       const blob = await canvasToJpegBlob(canvas, 0.86);
       const processedUrl = URL.createObjectURL(blob);
+
       setPages((prev) =>
         prev.map((p, i) => {
           if (i !== selectedIndex) return p;
@@ -364,17 +419,26 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
     if (pages.length === 0) return;
     setProcessing(true);
     setExportError(null);
+
     try {
       let quality = 0.84;
       let pdfBytes: Uint8Array | null = null;
+
       while (quality >= 0.48) {
         const pdfDoc = await PDFDocument.create();
         pdfDoc.setTitle(`Scan ${title}`);
+
         for (const p of pages) {
-          const canvas = await renderProcessedCanvas(p.sourceDataUrl, p.rotation, p.filter, p.contrast);
+          const canvas = await renderProcessedCanvas(
+            p.sourceDataUrl,
+            p.rotation,
+            p.filter,
+            p.contrast
+          );
           const jpgBlob = await canvasToJpegBlob(canvas, quality);
           const jpgBytes = new Uint8Array(await jpgBlob.arrayBuffer());
           const img = await pdfDoc.embedJpg(jpgBytes);
+
           const isLandscape = canvas.width > canvas.height * 1.15;
           const pageW = isLandscape ? A4_PT_H : A4_PT_W;
           const pageH = isLandscape ? A4_PT_W : A4_PT_H;
@@ -382,6 +446,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
           const scale = Math.min((pageW - margin * 2) / img.width, (pageH - margin * 2) / img.height);
           const drawW = img.width * scale;
           const drawH = img.height * scale;
+
           const page = pdfDoc.addPage([pageW, pageH]);
           page.drawImage(img, {
             x: (pageW - drawW) / 2,
@@ -390,6 +455,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
             height: drawH,
           });
         }
+
         pdfBytes = await pdfDoc.save({ useObjectStreams: false });
         if (pdfBytes.byteLength <= MAX_UPLOAD_BYTES) break;
         quality -= 0.12;
@@ -407,6 +473,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
         type: 'application/pdf',
         lastModified: Date.now(),
       });
+
       stopStream();
       onScanComplete(file, `Hasil scan PDF (${pages.length} halaman) berhasil ditambahkan.`);
       onClose();
@@ -421,6 +488,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
     if (!activePage) return;
     setProcessing(true);
     setExportError(null);
+
     try {
       const canvas = await renderProcessedCanvas(
         activePage.sourceDataUrl,
@@ -434,11 +502,13 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
         quality -= 0.12;
         blob = await canvasToJpegBlob(canvas, quality);
       }
+
       const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const file = new File([blob], `scan_${sanitizeFileSlug(title)}_${ts}.jpg`, {
         type: 'image/jpeg',
         lastModified: Date.now(),
       });
+
       stopStream();
       onScanComplete(file, 'Hasil scan gambar (JPG) berhasil ditambahkan.');
       onClose();
@@ -469,7 +539,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
               </h3>
               <p className="text-[11px] text-slate-300">
                 {mode === 'camera'
-                  ? 'Posisikan dokumen lurus di dalam bingkai, lalu tekan Pindai Halaman.'
+                  ? 'Posisikan dokumen lurus di dalam bingkai, lalu tekan Pindai Halaman atau Scan Langsung (USB).'
                   : `Pratinjau & penajaman hasil pindai (${pages.length} halaman).`}
               </p>
             </div>
@@ -498,14 +568,24 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                 <div className="p-6 text-center max-w-md space-y-4">
                   <ScanLine className="w-10 h-10 text-slate-400 mx-auto" />
                   <p className="text-xs text-slate-200 leading-relaxed">{cameraError}</p>
-                  <button
-                    type="button"
-                    onClick={() => importInputRef.current?.click()}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700"
-                  >
-                    <Upload className="w-4 h-4" />
-                    Pilih File Hasil Scan
-                  </button>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleScanUsbDirect()}
+                      disabled={usbScanning || processing}
+                      className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <ScanLine className="w-4 h-4" />
+                      {usbScanning ? 'Memindai USB...' : 'Scan Langsung (USB)'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => importInputRef.current?.click()}
+                      className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700"
+                    >
+                      <Upload className="w-4 h-4" /> Pilih File Hasil Scan
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <>
@@ -536,7 +616,6 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
             </div>
           ) : (
             <>
-              {/* Processed Document Preview */}
               <div className="flex-1 min-h-[280px] sm:min-h-[380px] p-4 flex items-center justify-center bg-slate-950 overflow-auto">
                 {activePage && (
                   <img
@@ -549,7 +628,6 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                 )}
               </div>
 
-              {/* Filter & Page Controls Sidebar */}
               <div className="w-full lg:w-64 bg-slate-900 border-t lg:border-t-0 lg:border-l border-slate-700 p-4 space-y-4 overflow-y-auto shrink-0">
                 <div>
                   <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-400 mb-2">
@@ -611,12 +689,10 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                     }
                     className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 text-slate-100 border border-slate-700 hover:bg-slate-700 disabled:opacity-50"
                   >
-                    <RotateCw className="w-3.5 h-3.5" />
-                    Putar 90°
+                    <RotateCw className="w-3.5 h-3.5" /> Putar 90°
                   </button>
                 </div>
 
-                {/* Multi-page list */}
                 <div className="pt-2 border-t border-slate-800">
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
@@ -627,8 +703,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                       onClick={() => setMode('camera')}
                       className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-300 hover:text-indigo-200"
                     >
-                      <Plus className="w-3.5 h-3.5" />
-                      Tambah
+                      <Plus className="w-3.5 h-3.5" /> Tambah
                     </button>
                   </div>
                   <div className="flex lg:flex-col gap-2 overflow-x-auto pb-1">
@@ -671,6 +746,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
               </div>
             </>
           )}
+
           <input
             ref={importInputRef}
             type="file"
@@ -694,16 +770,23 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                     disabled={Boolean(cameraError)}
                     className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-800 text-slate-100 hover:bg-slate-700 disabled:opacity-40"
                   >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    Ganti Kamera
+                    <RefreshCw className="w-3.5 h-3.5" /> Ganti Kamera
                   </button>
                   <button
                     type="button"
                     onClick={() => importInputRef.current?.click()}
                     className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700"
                   >
-                    <Upload className="w-3.5 h-3.5" />
-                    Impor Hasil Scan
+                    <Upload className="w-3.5 h-3.5" /> Impor Hasil Scan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleScanUsbDirect()}
+                    disabled={usbScanning || processing}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    <ScanLine className="w-3.5 h-3.5" />
+                    {usbScanning ? 'Memindai USB...' : 'Scan Langsung (USB)'}
                   </button>
                   {pages.length > 0 && (
                     <button
@@ -711,15 +794,14 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                       onClick={() => setMode('review')}
                       className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-700 text-white hover:bg-slate-600"
                     >
-                      <Check className="w-3.5 h-3.5" />
-                      Lihat ({pages.length}) Hal.
+                      <Check className="w-3.5 h-3.5" /> Lihat ({pages.length}) Hal.
                     </button>
                   )}
                 </div>
                 <button
                   type="button"
                   onClick={() => void handleCaptureFrame()}
-                  disabled={starting || processing || Boolean(cameraError)}
+                  disabled={starting || processing || usbScanning || Boolean(cameraError)}
                   className="inline-flex items-center gap-2 px-5 py-2 text-xs font-bold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-40"
                 >
                   <Camera className="w-4 h-4" />
@@ -735,8 +817,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                     disabled={processing}
                     className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-800 text-slate-100 hover:bg-slate-700 disabled:opacity-50"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    Pindai Halaman Lain
+                    <RotateCcw className="w-3.5 h-3.5" /> Pindai Halaman Lain
                   </button>
                   <button
                     type="button"
@@ -744,8 +825,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                     disabled={processing}
                     className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700 disabled:opacity-50"
                   >
-                    <Upload className="w-3.5 h-3.5" />
-                    Tambah dari File
+                    <Upload className="w-3.5 h-3.5" /> Tambah dari File
                   </button>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -756,8 +836,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                       onClick={() => void handleExportJpg()}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-700 text-white hover:bg-slate-600 disabled:opacity-50"
                     >
-                      <ImageIcon className="w-3.5 h-3.5" />
-                      Simpan JPG
+                      <ImageIcon className="w-3.5 h-3.5" /> Simpan JPG
                     </button>
                   )}
                   <button
@@ -774,7 +853,9 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
             )}
           </div>
           <p className="text-[10.5px] text-slate-400 leading-snug">
-            Catatan: Pemindai USB meja (seperti Epson L4150) tidak dapat diakses langsung oleh browser demi keamanan sistem. Untuk scanner meja, pindai melalui aplikasi Epson Scan 2 / Windows Scan lalu masukkan hasilnya lewat <strong>Impor Hasil Scan</strong> atau tombol <strong>Pilih File</strong>.
+            Pastikan <strong>jalankan_scanner.bat</strong> aktif agar tombol{' '}
+            <strong>Scan Langsung (USB)</strong> langsung menempelkan hasil pindai ke kolom unggah
+            tanpa perlu mengunduh file.
           </p>
         </div>
       </div>

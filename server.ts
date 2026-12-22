@@ -4,27 +4,47 @@ import express, { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
 
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
-const STORAGE_DIR = path.resolve(__dirname, 'storage');
+const PORT = Number(process.env.PORT) || 3000;
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const STORAGE_DIR = IS_VERCEL
+  ? path.resolve('/tmp', 'lantera-storage')
+  : path.resolve(__dirname, 'storage');
 const UPLOAD_DIR = path.resolve(STORAGE_DIR, 'uploads');
 const DB_FILE = path.resolve(STORAGE_DIR, 'lantera-db.json');
-const FIREBASE_CONFIG_FILE = path.resolve(__dirname, 'firebase-applet-config.json');
 
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-
-let firebaseApiKey = '';
 try {
-  const cfg = JSON.parse(fs.readFileSync(FIREBASE_CONFIG_FILE, 'utf-8'));
-  firebaseApiKey = String(cfg.apiKey || '');
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 } catch {
-  firebaseApiKey = '';
+  // Handled again on write if filesystem is temporarily unavailable
+}
+
+let firebaseApiKey = (
+  process.env.FIREBASE_API_KEY ||
+  process.env.VITE_FIREBASE_API_KEY ||
+  ''
+).trim();
+if (!firebaseApiKey) {
+  const candidateConfigs = [
+    path.resolve(__dirname, 'firebase-applet-config.json'),
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+  ];
+  for (const cfgPath of candidateConfigs) {
+    try {
+      if (fs.existsSync(cfgPath)) {
+        const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
+        firebaseApiKey = String(cfg.apiKey || '').trim();
+        if (firebaseApiKey) break;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
 }
 
 const SESSION_SECRET =
@@ -1618,10 +1638,11 @@ app.post(
   }
 );
 
-// Mount Vite middleware in dev or static files in production
+// Mount Vite middleware in dev or static files in production (non-Vercel standalone Node server)
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -1640,4 +1661,8 @@ async function startServer() {
   });
 }
 
-startServer();
+if (!IS_VERCEL) {
+  startServer();
+}
+
+export default app;

@@ -39,6 +39,14 @@ service cloud.firestore {
       return code in ['F.07', 'F.09', 'F.11', 'F.13', 'F.19', 'F.20', 'F.22', 'F.23', 'F.24', 'F.27', 'F.28', 'F.38'];
     }
 
+    function isValidF13SubType(sub) {
+      return sub in ['PT', 'CV', 'LEMBAGA', 'SEKOLAH', 'KANTOR'];
+    }
+
+    function isValidSignatory(sig) {
+      return sig in ['LURAH', 'SEKLUR', 'KASI_PEMERINTAHAN', 'KASI_EKBANG', 'KASI_KESMAS'];
+    }
+
     function isValidStatus(status) {
       return status in [
         'SUBMITTED_TO_RT',
@@ -81,25 +89,53 @@ service cloud.firestore {
           'status', 'source', 'declarationAccepted', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'ticketNumber', 'letterCode', 'letterTitle',
-          'applicantUid', 'applicantName', 'applicantPhone',
+          'id', 'ticketNumber', 'sequenceNumber', 'letterCode', 'letterTitle', 'f13SubType',
+          'applicantUid', 'applicantEmail', 'applicantName', 'applicantNik', 'applicantPhone',
           'rt', 'rw', 'lingkungan', 'status', 'source',
-          'declarationAccepted', 'drivePdfUrl', 'createdAt', 'updatedAt'
+          'assignedSignatoryId', 'assignedSupervisorUsername',
+          'declarationAccepted', 'declarationTimestamp',
+          'rtDeclarationAccepted', 'rwDeclarationAccepted',
+          'rejectionReason', 'rejectedByRole',
+          'formData', 'familyMembers', 'history',
+          'driveFileId', 'drivePdfUrl', 'driveSavedAt',
+          'printedAt', 'completedAt',
+          'createdAtIso', 'updatedAtIso',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.ticketNumber is string && data.ticketNumber.size() >= 3 && data.ticketNumber.size() <= 40 &&
+        (!('sequenceNumber' in data) || (data.sequenceNumber is string && data.sequenceNumber.size() <= 10)) &&
         isValidLetterCode(data.letterCode) &&
         data.letterTitle is string && data.letterTitle.size() >= 3 && data.letterTitle.size() <= 120 &&
+        (!('f13SubType' in data) || (data.f13SubType is string && isValidF13SubType(data.f13SubType))) &&
         isValidId(data.applicantUid) &&
+        (!('applicantEmail' in data) || (data.applicantEmail is string && data.applicantEmail.size() <= 160)) &&
         data.applicantName is string && data.applicantName.size() >= 1 && data.applicantName.size() <= 120 &&
+        (!('applicantNik' in data) || (data.applicantNik is string && data.applicantNik.size() <= 30)) &&
         (!('applicantPhone' in data) || (data.applicantPhone is string && data.applicantPhone.size() <= 30)) &&
         data.rt is string && data.rt.size() >= 1 && data.rt.size() <= 5 &&
         data.rw is string && data.rw.size() >= 1 && data.rw.size() <= 5 &&
         data.lingkungan is string && data.lingkungan.size() >= 1 && data.lingkungan.size() <= 80 &&
         isValidStatus(data.status) &&
         data.source in ['WARGA', 'FRONT_OFFICE'] &&
+        (!('assignedSignatoryId' in data) || (data.assignedSignatoryId is string && isValidSignatory(data.assignedSignatoryId))) &&
+        (!('assignedSupervisorUsername' in data) || (data.assignedSupervisorUsername is string && data.assignedSupervisorUsername.size() <= 60)) &&
         data.declarationAccepted == true &&
+        (!('declarationTimestamp' in data) || (data.declarationTimestamp is string && data.declarationTimestamp.size() <= 40)) &&
+        (!('rtDeclarationAccepted' in data) || data.rtDeclarationAccepted is bool) &&
+        (!('rwDeclarationAccepted' in data) || data.rwDeclarationAccepted is bool) &&
+        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 500)) &&
+        (!('rejectedByRole' in data) || (data.rejectedByRole is string && data.rejectedByRole.size() <= 30)) &&
+        (!('formData' in data) || (data.formData is map && data.formData.size() <= 45)) &&
+        (!('familyMembers' in data) || (data.familyMembers is list && data.familyMembers.size() <= 25 && (data.familyMembers.size() == 0 || data.familyMembers[0] is map))) &&
+        (!('history' in data) || (data.history is list && data.history.size() <= 50 && (data.history.size() == 0 || data.history[0] is map))) &&
+        (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() <= 160)) &&
         (!('drivePdfUrl' in data) || (data.drivePdfUrl is string && data.drivePdfUrl.size() <= 500)) &&
+        (!('driveSavedAt' in data) || (data.driveSavedAt is string && data.driveSavedAt.size() <= 40)) &&
+        (!('printedAt' in data) || (data.printedAt is string && data.printedAt.size() <= 40)) &&
+        (!('completedAt' in data) || (data.completedAt is string && data.completedAt.size() <= 40)) &&
+        (!('createdAtIso' in data) || (data.createdAtIso is string && data.createdAtIso.size() <= 40)) &&
+        (!('updatedAtIso' in data) || (data.updatedAtIso is string && data.updatedAtIso.size() <= 40)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -133,7 +169,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(userId);
     }
 
-    // 5. Letter Applications
+    // 5. Letter Applications (Full compact records persisted in Firestore)
     match /applications/{applicationId} {
       allow get: if isVerified() && isValidId(applicationId) && (existing().applicantUid == request.auth.uid || isAdmin());
       allow list: if isVerified() && (resource.data.applicantUid == request.auth.uid || isAdmin());
@@ -157,16 +193,29 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          // Tier 1: Admin can update status, drivePdfUrl, or corrections
+          // Tier 1: Admin can sync full record updates (status, verification, form edits, Drive link, audit log)
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'status', 'drivePdfUrl', 'letterTitle', 'applicantName', 'applicantPhone', 'rt', 'rw', 'lingkungan', 'updatedAt'
+            'ticketNumber', 'sequenceNumber', 'letterTitle', 'f13SubType',
+            'applicantEmail', 'applicantName', 'applicantNik', 'applicantPhone',
+            'rt', 'rw', 'lingkungan', 'status', 'source',
+            'assignedSignatoryId', 'assignedSupervisorUsername',
+            'declarationAccepted', 'declarationTimestamp',
+            'rtDeclarationAccepted', 'rwDeclarationAccepted',
+            'rejectionReason', 'rejectedByRole',
+            'formData', 'familyMembers', 'history',
+            'driveFileId', 'drivePdfUrl', 'driveSavedAt',
+            'printedAt', 'completedAt',
+            'createdAtIso', 'updatedAtIso', 'updatedAt'
           ])) ||
           // Tier 2: Owner citizen can only resubmit when rejected
           (existing().applicantUid == request.auth.uid &&
             existing().status in ['REJECTED_BY_RT', 'REJECTED_BY_RW', 'REJECTED_BY_FO', 'REJECTED_BY_SUPERVISOR'] &&
             incoming().status == 'SUBMITTED_TO_RT' &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'applicantName', 'applicantPhone', 'rt', 'rw', 'lingkungan', 'declarationAccepted', 'updatedAt'
+              'status', 'applicantName', 'applicantNik', 'applicantPhone',
+              'rt', 'rw', 'lingkungan', 'declarationAccepted', 'declarationTimestamp',
+              'formData', 'familyMembers', 'history',
+              'updatedAtIso', 'updatedAt'
             ]))
         );
 

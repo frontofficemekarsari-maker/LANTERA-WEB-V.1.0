@@ -26,7 +26,7 @@ import {
   STATUS_LABELS,
 } from '../constants/lantera';
 import { api } from '../lib/api';
-import { getGoogleDriveAccessToken, updateApplicationDriveLinkInFirestore } from '../lib/firebase';
+import { getGoogleDriveAccessToken } from '../lib/firebase';
 import { archiveMergedPdfToGoogleDrive } from '../lib/googleDrive';
 import {
   generateMergedArchivePdf,
@@ -252,7 +252,12 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
         bytes,
         `SURAT_${application.letterCode}_${application.ticketNumber}_${safeName}.pdf`
       );
-      setNotice({ type: 'ok', text: 'PDF surat berhasil diunduh.' });
+      const isF09 = application.letterCode === 'F.09';
+      const sizeLabel = isF09 ? 'F4 lanskap (330 × 215 mm)' : 'A4 (210 × 297 mm)';
+      setNotice({
+        type: 'ok',
+        text: `PDF surat ${sizeLabel} berhasil diunduh. Saat mencetak, pastikan pengaturan kertas di printer disetel ke ${isF09 ? 'F4 / Folio (Lanskap)' : 'A4 (Potret)'}.`,
+      });
     } catch (err) {
       setNotice({
         type: 'err',
@@ -270,7 +275,12 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
       const bytes = await generateMergedArchivePdf(application);
       const safeName = application.applicantName.replace(/[^a-zA-Z0-9_\- ]/g, '').trim().replace(/\s+/g, '_');
       triggerPdfDownload(bytes, `${application.letterCode}_${application.ticketNumber}_${safeName}.pdf`);
-      setNotice({ type: 'ok', text: 'File PDF gabungan (surat + lampiran) berhasil diunduh.' });
+      const isF09 = application.letterCode === 'F.09';
+      const sizeLabel = isF09 ? 'F4 lanskap (330 × 215 mm)' : 'A4 (210 × 297 mm)';
+      setNotice({
+        type: 'ok',
+        text: `File PDF gabungan (surat ${sizeLabel} + lampiran) berhasil diunduh.`,
+      });
     } catch (err) {
       setNotice({
         type: 'err',
@@ -297,7 +307,6 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
         driveFileId: uploaded.fileId,
         drivePdfUrl: uploaded.webViewLink,
       });
-      updateApplicationDriveLinkInFirestore(application.id, uploaded.webViewLink).catch(() => {});
       onUpdated(res.application);
       setNotice({
         type: 'ok',
@@ -528,6 +537,13 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-slate-50 border border-slate-200 rounded-lg no-print">
                 <div className="text-xs text-slate-600">
                   Pejabat Penandatangan: <strong className="text-slate-900">{signatoryInfo.label}</strong> ({signatoryInfo.name})
+                  <span className="mx-1.5 text-slate-300">|</span>
+                  Ukuran Kertas:{' '}
+                  <strong className="text-slate-900">
+                    {application.letterCode === 'F.09'
+                      ? 'F4 Lanskap (330 × 215 mm)'
+                      : 'A4 Potret (210 × 297 mm)'}
+                  </strong>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button

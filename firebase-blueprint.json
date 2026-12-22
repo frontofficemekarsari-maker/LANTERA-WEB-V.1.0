@@ -61,7 +61,7 @@
     },
     "LetterApplication": {
       "title": "LetterApplication",
-      "description": "Compact metadata record for an official letter application submitted via LANTERA Kelurahan Mekarsari.",
+      "description": "Persistent letter application record (excluding binary attachment blobs) synchronized with LANTERA Kelurahan Mekarsari.",
       "type": "object",
       "properties": {
         "id": {
@@ -73,6 +73,10 @@
           "type": "string",
           "maxLength": 40
         },
+        "sequenceNumber": {
+          "type": "string",
+          "maxLength": 10
+        },
         "letterCode": {
           "type": "string",
           "enum": ["F.07", "F.09", "F.11", "F.13", "F.19", "F.20", "F.22", "F.23", "F.24", "F.27", "F.28", "F.38"]
@@ -81,14 +85,26 @@
           "type": "string",
           "maxLength": 120
         },
+        "f13SubType": {
+          "type": "string",
+          "enum": ["PT", "CV", "LEMBAGA", "SEKOLAH", "KANTOR"]
+        },
         "applicantUid": {
           "type": "string",
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "applicantEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
         "applicantName": {
           "type": "string",
           "maxLength": 120
+        },
+        "applicantNik": {
+          "type": "string",
+          "maxLength": 30
         },
         "applicantPhone": {
           "type": "string",
@@ -125,12 +141,74 @@
           "type": "string",
           "enum": ["WARGA", "FRONT_OFFICE"]
         },
+        "assignedSignatoryId": {
+          "type": "string",
+          "enum": ["LURAH", "SEKLUR", "KASI_PEMERINTAHAN", "KASI_EKBANG", "KASI_KESMAS"]
+        },
+        "assignedSupervisorUsername": {
+          "type": "string",
+          "maxLength": 60
+        },
         "declarationAccepted": {
           "type": "boolean"
+        },
+        "declarationTimestamp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "rtDeclarationAccepted": {
+          "type": "boolean"
+        },
+        "rwDeclarationAccepted": {
+          "type": "boolean"
+        },
+        "rejectionReason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "rejectedByRole": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "formData": {
+          "type": "object",
+          "description": "Structured form fields map (up to 45 keys)."
+        },
+        "familyMembers": {
+          "type": "array",
+          "description": "Bounded list of F.07 family member rows (max 25)."
+        },
+        "history": {
+          "type": "array",
+          "description": "Bounded verification audit trail entries (max 50)."
+        },
+        "driveFileId": {
+          "type": "string",
+          "maxLength": 160
         },
         "drivePdfUrl": {
           "type": "string",
           "maxLength": 500
+        },
+        "driveSavedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "printedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "completedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAtIso": {
+          "type": "string",
+          "maxLength": 40
         },
         "createdAt": {
           "type": "string",
@@ -170,7 +248,7 @@
     },
     "/applications/{applicationId}": {
       "schema": { "$ref": "#/entities/LetterApplication" },
-      "description": "Letter application compact records synchronized with LANTERA backend."
+      "description": "Full compact letter application records persisted in Firestore so recaps survive reloads and updates."
     }
   }
 }

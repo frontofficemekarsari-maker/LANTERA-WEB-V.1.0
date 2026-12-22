@@ -501,6 +501,7 @@ function buildF09LandscapePdf(app: LetterApplication, nomor: string): jsPDF {
 }
 
 function applyExactPrintViewerPreferences(pdfDoc: PDFDocument): void {
+  pdfDoc.catalog.delete(PDFName.of('OpenAction'));
   const viewerPrefs = pdfDoc.context.obj({
     PrintScaling: PDFName.of('None'),
     PickTrayByPDFSize: PDFBool.True,
@@ -519,12 +520,15 @@ async function finalizeOfficialPdf(
   for (const page of pdfDoc.getPages()) {
     page.setMediaBox(0, 0, widthPt, heightPt);
     page.setCropBox(0, 0, widthPt, heightPt);
+    page.setBleedBox(0, 0, widthPt, heightPt);
+    page.setTrimBox(0, 0, widthPt, heightPt);
+    page.setArtBox(0, 0, widthPt, heightPt);
     page.setRotation(degrees(0));
   }
   pdfDoc.setTitle(title);
   pdfDoc.setAuthor('LANTERA Kelurahan Mekarsari');
   applyExactPrintViewerPreferences(pdfDoc);
-  return pdfDoc.save();
+  return pdfDoc.save({ useObjectStreams: false });
 }
 
 export async function generateOfficialLetterPdfBytes(app: LetterApplication): Promise<Uint8Array> {
@@ -548,7 +552,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     const f7Doc = new jsPDF({
       orientation: 'portrait',
       unit: 'mm',
-      format: [A4_SHORT_MM, A4_LONG_MM],
+      format: 'a4',
     });
     const f7Logo = await loadLogoDataUrl();
     const sig = SIGNATORIES[app.assignedSignatoryId] || SIGNATORIES.LURAH;
@@ -659,6 +663,15 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     });
     fy = ((f7Doc as any).lastAutoTable?.finalY || fy + 30) + 6;
 
+    const closingF7 =
+      '        Demikian permohonan ini kami sampaikan, agar dapat diproses dan ditindaklanjuti sesuai dengan ketentuan yang berlaku. Atas perhatian dan kerja samanya kami ucapkan terima kasih.';
+    const closingLines = f7Doc.splitTextToSize(closingF7, textW);
+    const closingHeight = closingLines.length * 5.2 + 7;
+    if (fy + 22 + closingHeight > A4_LONG_MM - 18) {
+      f7Doc.addPage('a4', 'portrait');
+      fy = 20;
+    }
+
     f7Doc.setFont('helvetica', 'normal');
     f7Doc.setFontSize(11);
     f7Doc.text(
@@ -673,10 +686,14 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     f7Doc.text('2. Surat Keterangan dari Fasilitas Kesehatan.', leftM + 8, fy);
     fy += 5.8;
 
-    const closingF7 =
-      '        Demikian permohonan ini kami sampaikan, agar dapat diproses dan ditindaklanjuti sesuai dengan ketentuan yang berlaku. Atas perhatian dan kerja samanya kami ucapkan terima kasih.';
     f7Doc.text(closingF7, leftM, fy, { maxWidth: textW, align: 'justify' });
-    fy += f7Doc.splitTextToSize(closingF7, textW).length * 5.2 + 7;
+    fy += closingHeight;
+
+    const neededForSig = sig.jabatanLine3 ? 62 : 56;
+    if (fy + neededForSig > A4_LONG_MM - 14) {
+      f7Doc.addPage('a4', 'portrait');
+      fy = 24;
+    }
 
     const sigX = 114;
     const indentX = sigX + 7;
@@ -717,7 +734,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
-    format: [A4_SHORT_MM, A4_LONG_MM],
+    format: 'a4',
   });
   const logo = await loadLogoDataUrl();
   const def = LETTER_MAP[app.letterCode];
@@ -1045,11 +1062,19 @@ export async function generateMergedArchivePdf(app: LetterApplication): Promise<
   merged.setTitle(`${app.letterCode} - ${app.letterTitle} - ${app.applicantName}`);
   merged.setAuthor('LANTERA Kelurahan Mekarsari');
 
-  // 1. Append the official letter itself
+  // 1. Append the official letter itself with explicit page boxes
   const letterBytes = await generateOfficialLetterPdfBytes(app);
   const letterPdf = await PDFDocument.load(letterBytes);
   const letterPages = await merged.copyPages(letterPdf, letterPdf.getPageIndices());
+  const letterW = app.letterCode === 'F.09' ? F4_LONG_PT : A4_SHORT_PT;
+  const letterH = app.letterCode === 'F.09' ? F4_SHORT_PT : A4_LONG_PT;
   for (const page of letterPages) {
+    page.setMediaBox(0, 0, letterW, letterH);
+    page.setCropBox(0, 0, letterW, letterH);
+    page.setBleedBox(0, 0, letterW, letterH);
+    page.setTrimBox(0, 0, letterW, letterH);
+    page.setArtBox(0, 0, letterW, letterH);
+    page.setRotation(degrees(0));
     merged.addPage(page);
   }
 
@@ -1088,6 +1113,9 @@ export async function generateMergedArchivePdf(app: LetterApplication): Promise<
         const page = merged.addPage([pageW, pageH]);
         page.setMediaBox(0, 0, pageW, pageH);
         page.setCropBox(0, 0, pageW, pageH);
+        page.setBleedBox(0, 0, pageW, pageH);
+        page.setTrimBox(0, 0, pageW, pageH);
+        page.setArtBox(0, 0, pageW, pageH);
         page.drawImage(embeddedImg, {
           x: (pageW - drawW) / 2,
           y: (pageH - drawH) / 2,
@@ -1101,7 +1129,7 @@ export async function generateMergedArchivePdf(app: LetterApplication): Promise<
   }
 
   applyExactPrintViewerPreferences(merged);
-  return merged.save();
+  return merged.save({ useObjectStreams: false });
 }
 
 export function triggerPdfDownload(bytes: Uint8Array, fileName: string): void {

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Camera, Eye, FileUp, Plus, ScanLine, Trash2, X } from 'lucide-react';
+import { Camera, Eye, FileUp, Loader2, Plus, ScanLine, Trash2, Usb, X } from 'lucide-react';
 import {
   AGAMA_OPTIONS,
   composePelaporAlamat,
@@ -167,6 +167,10 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
   const [pendingFiles, setPendingFiles] = useState<Partial<Record<AttachmentCategory, File>>>({});
   const [cameraTarget, setCameraTarget] = useState<AttachmentCategory | null>(null);
   const [scannerTarget, setScannerTarget] = useState<AttachmentCategory | null>(null);
+  const [usbScannerStatus, setUsbScannerStatus] = useState<'checking' | 'ready' | 'offline'>(
+    'checking'
+  );
+  const [usbScanningCat, setUsbScanningCat] = useState<AttachmentCategory | null>(null);
   const [dragOverCat, setDragOverCat] = useState<AttachmentCategory | null>(null);
   const [uploadFeedback, setUploadFeedback] = useState<{
     cat: AttachmentCategory;
@@ -477,6 +481,35 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     };
   }, []);
 
+  // Optional local USB scanner health check for Front Office / Admin
+  useEffect(() => {
+    if (!isStaffEntry) return;
+    let active = true;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 2500);
+    setUsbScannerStatus('checking');
+
+    fetch('http://127.0.0.1:8765/ping', {
+      method: 'GET',
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (active) setUsbScannerStatus(res.ok ? 'ready' : 'offline');
+      })
+      .catch(() => {
+        if (active) setUsbScannerStatus('offline');
+      })
+      .finally(() => {
+        window.clearTimeout(timer);
+      });
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isStaffEntry]);
+
   const normalizeIncomingFile = useCallback((cat: AttachmentCategory, rawFile: File): File => {
     const allowed = ['application/pdf', 'image/jpeg', 'image/png'];
     let mime = rawFile.type;
@@ -528,6 +561,77 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
       return true;
     },
     [normalizeIncomingFile, showUploadFeedback]
+  );
+
+  const handleUsbDirectScan = useCallback(
+    async (cat: AttachmentCategory) => {
+      if (usbScanningCat) return;
+      setUsbScanningCat(cat);
+      setError(null);
+      showUploadFeedback(cat, 'Sedang Memindai...');
+
+      try {
+        const res = await fetch('http://127.0.0.1:8765/scan', {
+          method: 'POST',
+        });
+        if (!res.ok) {
+          throw new Error(`Scanner merespons dengan status ${res.status}.`);
+        }
+
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        const rawBlob = await res.blob();
+        if (!rawBlob || rawBlob.size === 0) {
+          throw new Error('Hasil pemindaian kosong. Pastikan dokumen sudah diletakkan di scanner.');
+        }
+        if (
+          contentType &&
+          !contentType.includes('application/pdf') &&
+          !contentType.includes('application/octet-stream')
+        ) {
+          throw new Error('Respons scanner bukan berupa file PDF (application/pdf).');
+        }
+
+        const pdfBlob =
+          rawBlob.type === 'application/pdf'
+            ? rawBlob
+            : new Blob([rawBlob], { type: 'application/pdf' });
+        const now = new Date();
+        const pad = (n: number) => String(n).padStart(2, '0');
+        const timestamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(
+          now.getHours()
+        )}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+        const scannedFile = new File([pdfBlob], `Scan_Dokumen_${timestamp}.pdf`, {
+          type: 'application/pdf',
+          lastModified: Date.now(),
+        });
+
+        setUsbScannerStatus('ready');
+        handleFilePick(cat, scannedFile, 'Dokumen berhasil dipindai langsung (USB).');
+      } catch (err) {
+        const isConnectionError =
+          err instanceof TypeError ||
+          (err instanceof DOMException && err.name === 'AbortError');
+        if (isConnectionError) {
+          setUsbScannerStatus('offline');
+          showUploadFeedback(
+            cat,
+            'File jalankan_scanner.bat belum dijalankan di komputer ini.',
+            true
+          );
+        } else {
+          showUploadFeedback(
+            cat,
+            err instanceof Error
+              ? err.message
+              : 'Gagal memindai dokumen dari scanner lokal.',
+            true
+          );
+        }
+      } finally {
+        setUsbScanningCat(null);
+      }
+    },
+    [handleFilePick, showUploadFeedback, usbScanningCat]
   );
 
   const closePreview = () => {
@@ -2028,12 +2132,40 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
 
           {/* Document Uploads */}
           <div className="pt-4 border-t border-slate-200">
-            <h3 className="text-sm font-bold text-slate-900 mb-1">Unggah Dokumen Lampiran</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <h3 className="text-sm font-bold text-slate-900">Unggah Dokumen Lampiran</h3>
+              {isStaffEntry && (
+                <span
+                  className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
+                    usbScannerStatus === 'ready'
+                      ? 'text-emerald-700'
+                      : usbScannerStatus === 'offline'
+                      ? 'text-slate-500'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      usbScannerStatus === 'ready'
+                        ? 'bg-emerald-500'
+                        : usbScannerStatus === 'offline'
+                        ? 'bg-slate-300'
+                        : 'bg-amber-400 animate-pulse'
+                    }`}
+                  />
+                  {usbScannerStatus === 'ready'
+                    ? 'Scanner lokal siap'
+                    : usbScannerStatus === 'offline'
+                    ? 'Scanner lokal tidak aktif (jalankan_scanner.bat)'
+                    : 'Mengecek scanner lokal...'}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-500 mb-3">
               Pilih file, seret file (<em>Drag &amp; Drop</em>),
-              {isStaffEntry ? ' pindai dokumen lewat fitur Scan Dokumen,' : ''} atau ambil foto
-              langsung menggunakan kamera. Seluruh lampiran akan digabung otomatis dengan surat siap
-              cetak menjadi 1 file PDF saat diarsipkan ke Google Drive.
+              {isStaffEntry ? ' pindai dokumen lewat fitur Scan Dokumen / Scan Langsung (USB),' : ''}{' '}
+              atau ambil foto langsung menggunakan kamera. Seluruh lampiran akan digabung otomatis
+              dengan surat siap cetak menjadi 1 file PDF saat diarsipkan ke Google Drive.
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               {ATTACHMENT_CATEGORIES.map((cat) => {
@@ -2141,15 +2273,36 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                         Kamera
                       </button>
                       {isStaffEntry && (
-                        <button
-                          type="button"
-                          onClick={() => setScannerTarget(cat)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100"
-                          title="Pindai dokumen menggunakan kamera pemindai dengan penajaman teks & ekspor PDF A4"
-                        >
-                          <ScanLine className="w-3.5 h-3.5" />
-                          Scan Dokumen
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setScannerTarget(cat)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100"
+                            title="Pindai dokumen menggunakan kamera pemindai dengan penajaman teks & ekspor PDF A4"
+                          >
+                            <ScanLine className="w-3.5 h-3.5" />
+                            Scan Dokumen
+                          </button>
+                          <button
+                            type="button"
+                            disabled={usbScanningCat !== null}
+                            onClick={() => handleUsbDirectScan(cat)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100 disabled:opacity-60 disabled:cursor-not-allowed"
+                            title="Pindai langsung dari scanner USB lokal (127.0.0.1:8765)"
+                          >
+                            {usbScanningCat === cat ? (
+                              <>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                Sedang Memindai...
+                              </>
+                            ) : (
+                              <>
+                                <Usb className="w-3.5 h-3.5" />
+                                Scan Langsung (USB)
+                              </>
+                            )}
+                          </button>
+                        </>
                       )}
                       {picked && (
                         <button

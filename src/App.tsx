@@ -20,6 +20,8 @@ import {
   formatDateTimeId,
   KOTA_BANJAR_LOGO,
   LETTER_DEFINITIONS,
+  matchesSupervisorAssignment,
+  resolveSupervisorSignatoryId,
   ROLE_LABELS,
   SIGNATORIES,
   STATUS_LABELS,
@@ -161,9 +163,9 @@ export default function App() {
     }
   }, [user]);
 
-  const handleResetTrialData = useCallback(async () => {
+  const handleResetTrialData = useCallback(async (options?: { deleteLogs?: boolean }) => {
     if (!user || user.role !== 'ADMIN') return;
-    await resetTrialTransactions(user);
+    await resetTrialTransactions(user, options);
     setApplications([]);
     setSelectedApp(null);
     await loadWorkspaceData(user);
@@ -282,9 +284,17 @@ export default function App() {
     }
   };
 
+  const visibleApplications = useMemo(() => {
+    if (!user) return [];
+    if (user.role === 'SUPERVISOR') {
+      return applications.filter((a) => matchesSupervisorAssignment(a, user));
+    }
+    return applications;
+  }, [applications, user]);
+
   const filteredApplications = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return applications.filter((a) => {
+    return visibleApplications.filter((a) => {
       if (statusFilter !== 'ALL') {
         if (statusFilter === 'ACTION_NEEDED') {
           if (!user) return false;
@@ -313,23 +323,23 @@ export default function App() {
         a.lingkungan.toLowerCase().includes(q)
       );
     });
-  }, [applications, searchQuery, statusFilter, codeFilter, user]);
+  }, [visibleApplications, searchQuery, statusFilter, codeFilter, user]);
 
   const kpis = useMemo(() => {
-    const total = applications.length;
-    const inProcess = applications.filter(
+    const total = visibleApplications.length;
+    const inProcess = visibleApplications.filter(
       (a) =>
         a.status === 'SUBMITTED_TO_RT' ||
         a.status === 'SUBMITTED_TO_RW' ||
         a.status === 'SUBMITTED_TO_FO' ||
         a.status === 'SUBMITTED_TO_SUPERVISOR'
     ).length;
-    const rejected = applications.filter((a) => a.status.startsWith('REJECTED')).length;
-    const readyOrDone = applications.filter(
+    const rejected = visibleApplications.filter((a) => a.status.startsWith('REJECTED')).length;
+    const readyOrDone = visibleApplications.filter(
       (a) => a.status === 'READY_TO_PRINT' || a.status === 'COMPLETED'
     ).length;
     return { total, inProcess, rejected, readyOrDone };
-  }, [applications]);
+  }, [visibleApplications]);
 
   if (!user) {
     return (
@@ -345,13 +355,19 @@ export default function App() {
 
   const canSubmitNew =
     user.role === 'WARGA' || user.role === 'FRONT_OFFICE' || user.role === 'ADMIN';
-  const canViewRecaps = user.role === 'ADMIN' || user.role === 'SUPERVISOR';
+  const canViewRecaps = user.role !== 'WARGA';
+  const canViewCharts = user.role === 'ADMIN';
   const pendingResetCount = resetRequests.filter((r) => r.status === 'PENDING').length;
 
   const navItems: { id: NavSection; label: string; icon: React.ReactNode; show: boolean }[] = [
     { id: 'DASHBOARD', label: 'Permohonan Surat', icon: <FileText className="w-4 h-4" />, show: true },
-    { id: 'REKAP', label: 'Database & Rekap', icon: <FileSpreadsheet className="w-4 h-4" />, show: canViewRecaps },
-    { id: 'GRAFIK', label: 'Grafik & Statistik', icon: <BarChart3 className="w-4 h-4" />, show: canViewRecaps },
+    {
+      id: 'REKAP',
+      label: user.role === 'ADMIN' ? 'Database & Rekap' : 'Rekap Layanan Saya',
+      icon: <FileSpreadsheet className="w-4 h-4" />,
+      show: canViewRecaps,
+    },
+    { id: 'GRAFIK', label: 'Grafik & Statistik', icon: <BarChart3 className="w-4 h-4" />, show: canViewCharts },
     {
       id: 'AKUN',
       label: pendingResetCount > 0 ? `Akun Petugas (${pendingResetCount})` : 'Akun Petugas',
@@ -360,20 +376,32 @@ export default function App() {
     },
   ];
 
+  const resolvedSupervisorSignatory =
+    user.role === 'SUPERVISOR' ? resolveSupervisorSignatoryId(user) : undefined;
+
   const roleSubtitle =
     user.role === 'KETUA_RT'
       ? `Ketua RT ${user.rt || '-'} / RW ${user.rw || '-'}`
       : user.role === 'KETUA_RW'
       ? `Ketua RW ${user.rw || '-'}`
-      : user.role === 'SUPERVISOR' && user.signatoryId
-      ? `Supervisor · ${SIGNATORIES[user.signatoryId].label}`
+      : user.role === 'SUPERVISOR' && resolvedSupervisorSignatory
+      ? `Supervisor · ${SIGNATORIES[resolvedSupervisorSignatory].label}`
       : ROLE_LABELS[user.role];
 
   return (
     <div className="min-h-screen bg-slate-50 flex">
+      {/* Mobile sidebar backdrop */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-slate-900/50 lg:hidden no-print"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 bg-[#0F2942] text-white flex flex-col justify-between transition-transform lg:translate-x-0 lg:static no-print ${
+        className={`fixed inset-y-0 left-0 z-40 w-64 max-w-[82vw] bg-[#0F2942] text-white flex flex-col justify-between transition-transform lg:translate-x-0 lg:static no-print ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -459,18 +487,22 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
-        <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 sm:px-8 h-16 flex items-center justify-between gap-4 no-print">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-3 sm:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4 no-print">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900"
+              aria-label="Buka menu"
+              className="lg:hidden p-2 -ml-1 text-slate-600 hover:text-slate-900 shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+            <h1 className="text-sm sm:text-lg font-bold text-slate-900 truncate">
               {section === 'DASHBOARD' && 'Daftar Permohonan Surat'}
-              {section === 'REKAP' && 'Database & Rekapitulasi Layanan'}
+              {section === 'REKAP' &&
+                (user.role === 'ADMIN'
+                  ? 'Database & Rekapitulasi Layanan'
+                  : 'Rekap Akun per Jenis Layanan')}
               {section === 'GRAFIK' && 'Grafik & Statistik Kelurahan'}
               {section === 'AKUN' && 'Manajemen Akun & Reset Sandi'}
             </h1>
@@ -491,16 +523,17 @@ export default function App() {
                   setEditingApp(null);
                   setFormOpen(true);
                 }}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#173a5c] whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#173a5c] whitespace-nowrap"
               >
-                <FilePlus2 className="w-4 h-4" />
-                <span>Ajukan Surat</span>
+                <FilePlus2 className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline">Ajukan Surat</span>
+                <span className="sm:hidden">Ajukan</span>
               </button>
             )}
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-8 max-w-[1400px] w-full mx-auto space-y-6 no-print">
+        <main className="flex-1 p-3 sm:p-8 max-w-[1400px] w-full mx-auto space-y-4 sm:space-y-6 no-print">
           {dataError && (
             <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 no-print">
               {dataError}
@@ -509,8 +542,16 @@ export default function App() {
 
           {section === 'DASHBOARD' ? (
             <>
+              {user.role === 'SUPERVISOR' && (
+                <p className="text-xs text-slate-600">
+                  {resolvedSupervisorSignatory
+                    ? `Menampilkan khusus permohonan yang diarahkan ke ${SIGNATORIES[resolvedSupervisorSignatory].label} (${user.displayName}).`
+                    : `Akun Supervisor (${user.username}) belum terpetakan ke jabatan penandatangan. Hubungi Admin untuk mengatur signatoryId.`}
+                </p>
+              )}
+
               {/* Clean single-elevation KPI strip */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
                 {[
                   { label: 'Total Permohonan', value: kpis.total, accent: 'text-slate-900' },
                   { label: 'Dalam Proses Verifikasi', value: kpis.inProcess, accent: 'text-blue-700' },
@@ -519,10 +560,10 @@ export default function App() {
                 ].map((stat) => (
                   <div
                     key={stat.label}
-                    className="bg-white border border-slate-200 rounded-xl px-5 py-4"
+                    className="bg-white border border-slate-200 rounded-xl px-3.5 sm:px-5 py-3 sm:py-4"
                   >
-                    <p className="text-xs text-slate-500 font-medium">{stat.label}</p>
-                    <p className={`text-2xl sm:text-3xl font-bold mt-1 tabular-nums ${stat.accent}`}>
+                    <p className="text-[11px] sm:text-xs text-slate-500 font-medium leading-snug">{stat.label}</p>
+                    <p className={`text-xl sm:text-3xl font-bold mt-1 tabular-nums ${stat.accent}`}>
                       {stat.value}
                     </p>
                   </div>
@@ -530,8 +571,8 @@ export default function App() {
               </div>
 
               {/* Filter Toolbar */}
-              <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="relative flex-1 min-w-[220px] max-w-md">
+              <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 sm:gap-3">
+                <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-md">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
@@ -541,11 +582,11 @@ export default function App() {
                     className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
                   <select
                     value={statusFilter}
                     onChange={(e) => setStatusFilter(e.target.value)}
-                    className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    className="w-full sm:w-auto px-2.5 sm:px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                   >
                     <option value="ALL">Semua Status</option>
                     <option value="ACTION_NEEDED">Perlu Tindakan Saya</option>
@@ -559,7 +600,7 @@ export default function App() {
                   <select
                     value={codeFilter}
                     onChange={(e) => setCodeFilter(e.target.value)}
-                    className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    className="w-full sm:w-auto px-2.5 sm:px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                   >
                     <option value="ALL">Semua Jenis Surat</option>
                     {LETTER_DEFINITIONS.map((d) => (
@@ -573,15 +614,18 @@ export default function App() {
 
               {/* Applications Table */}
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="sm:hidden px-3.5 py-2 border-b border-slate-100 bg-slate-50/80 text-[11px] text-slate-500">
+                  Geser tabel ke samping untuk melihat seluruh kolom &rarr;
+                </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-xs sm:text-sm text-left">
+                  <table className="w-full min-w-[680px] text-xs sm:text-sm text-left">
                     <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
                       <tr>
-                        <th className="px-5 py-3 font-semibold">Tiket</th>
-                        <th className="px-5 py-3 font-semibold">Layanan Surat</th>
-                        <th className="px-5 py-3 font-semibold">Pemohon & Wilayah</th>
-                        <th className="px-5 py-3 font-semibold">Status Verifikasi</th>
-                        <th className="px-5 py-3 font-semibold">Diperbarui</th>
+                        <th className="px-3.5 sm:px-5 py-3 font-semibold">Tiket</th>
+                        <th className="px-3.5 sm:px-5 py-3 font-semibold">Layanan Surat</th>
+                        <th className="px-3.5 sm:px-5 py-3 font-semibold">Pemohon & Wilayah</th>
+                        <th className="px-3.5 sm:px-5 py-3 font-semibold">Status Verifikasi</th>
+                        <th className="px-3.5 sm:px-5 py-3 font-semibold">Diperbarui</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -664,9 +708,15 @@ export default function App() {
             </>
           ) : (
             <AdminConsoleView
-              mode={section}
+              mode={
+                section === 'GRAFIK' && !canViewCharts
+                  ? 'REKAP'
+                  : section === 'AKUN' && user.role !== 'ADMIN'
+                  ? 'REKAP'
+                  : section
+              }
               currentUser={user}
-              applications={applications}
+              applications={visibleApplications}
               staffList={staffList}
               resetRequests={resetRequests}
               logAktivitas={logAktivitas}

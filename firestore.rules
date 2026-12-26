@@ -45,33 +45,74 @@ service cloud.firestore {
     }
 
     function isActivePetugas() {
-      return hasPetugasDoc() && petugasData().active == true;
+      return hasPetugasDoc() && petugasData().get('active', false) == true;
+    }
+
+    function petugasRole() {
+      return isActivePetugas() ? petugasData().get('role', '') : '';
     }
 
     function isAdmin() {
       return isEmailAdmin() ||
         (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))) ||
-        (isActivePetugas() && petugasData().role == 'ADMIN');
+        petugasRole() == 'ADMIN';
     }
 
     function isFrontOffice() {
-      return isActivePetugas() && petugasData().role == 'FRONT_OFFICE';
+      return petugasRole() == 'FRONT_OFFICE';
     }
 
     function isSupervisor() {
-      return isActivePetugas() && petugasData().role == 'SUPERVISOR';
+      return petugasRole() == 'SUPERVISOR';
     }
 
     function isKetuaRt() {
-      return isActivePetugas() && petugasData().role == 'KETUA_RT';
+      return petugasRole() in ['RT', 'KETUA_RT'];
     }
 
     function isKetuaRw() {
-      return isActivePetugas() && petugasData().role == 'KETUA_RW';
+      return petugasRole() in ['RW', 'KETUA_RW'];
+    }
+
+    function isPetugasWilayah() {
+      return petugasRole() in ['RT', 'RW', 'KETUA_RT', 'KETUA_RW'];
     }
 
     function canCreatePermohonan() {
-      return isAdmin() || isFrontOffice() || isVerified();
+      return isEmailAdmin() || isAdmin() || isFrontOffice() || isVerified();
+    }
+
+    function isRwVisibleStatus(status) {
+      return status in [
+        'SUBMITTED_TO_RW',
+        'REJECTED_BY_RW',
+        'SUBMITTED_TO_FO',
+        'REJECTED_BY_FO',
+        'SUBMITTED_TO_SUPERVISOR',
+        'REJECTED_BY_SUPERVISOR',
+        'READY_TO_PRINT',
+        'COMPLETED'
+      ];
+    }
+
+    function isValidResubmitTransition(oldStatus, newStatus) {
+      return (oldStatus == 'REJECTED_BY_RT' && newStatus == 'SUBMITTED_TO_RT') ||
+        (oldStatus == 'REJECTED_BY_RW' && newStatus == 'SUBMITTED_TO_RW') ||
+        (oldStatus == 'REJECTED_BY_FO' && newStatus == 'SUBMITTED_TO_FO') ||
+        (oldStatus == 'REJECTED_BY_SUPERVISOR' && newStatus == 'SUBMITTED_TO_SUPERVISOR');
+    }
+
+    function isValidResubmitDeclarations(oldData, newData) {
+      return (
+        (oldData.get('status', '') == 'REJECTED_BY_RT' &&
+          newData.get('rtDeclarationAccepted', false) == false) ||
+        (oldData.get('status', '') == 'REJECTED_BY_RW' &&
+          newData.get('rtDeclarationAccepted', false) == oldData.get('rtDeclarationAccepted', false) &&
+          newData.get('rwDeclarationAccepted', false) == false) ||
+        (oldData.get('status', '') in ['REJECTED_BY_FO', 'REJECTED_BY_SUPERVISOR'] &&
+          newData.get('rtDeclarationAccepted', false) == oldData.get('rtDeclarationAccepted', false) &&
+          newData.get('rwDeclarationAccepted', false) == oldData.get('rwDeclarationAccepted', false))
+      );
     }
 
     function isValidLetterCode(code) {
@@ -87,11 +128,11 @@ service cloud.firestore {
     }
 
     function isValidStaffRole(role) {
-      return role in ['ADMIN', 'FRONT_OFFICE', 'SUPERVISOR', 'KETUA_RT', 'KETUA_RW'];
+      return role in ['ADMIN', 'FRONT_OFFICE', 'SUPERVISOR', 'RT', 'RW', 'KETUA_RT', 'KETUA_RW'];
     }
 
     function isValidAnyRole(role) {
-      return role in ['WARGA', 'ADMIN', 'FRONT_OFFICE', 'SUPERVISOR', 'KETUA_RT', 'KETUA_RW'];
+      return role in ['WARGA', 'ADMIN', 'FRONT_OFFICE', 'SUPERVISOR', 'RT', 'RW', 'KETUA_RT', 'KETUA_RW'];
     }
 
     function isValidStatus(status) {
@@ -191,7 +232,7 @@ service cloud.firestore {
         (!('sequenceNumber' in data) || (data.sequenceNumber is string && data.sequenceNumber.size() <= 10)) &&
         isValidLetterCode(data.letterCode) &&
         data.letterTitle is string && data.letterTitle.size() >= 3 && data.letterTitle.size() <= 120 &&
-        (!('f13SubType' in data) || (data.f13SubType is string && isValidF13SubType(data.f13SubType))) &&
+        (!('f13SubType' in data) || data.f13SubType == '' || (data.f13SubType is string && isValidF13SubType(data.f13SubType))) &&
         isValidId(data.applicantUid) &&
         (!('applicantEmail' in data) || (data.applicantEmail is string && data.applicantEmail.size() <= 160)) &&
         data.applicantName is string && data.applicantName.size() >= 1 && data.applicantName.size() <= 120 &&
@@ -215,7 +256,7 @@ service cloud.firestore {
         (!('attachments' in data) || (data.attachments is list && data.attachments.size() <= 20 && (data.attachments.size() == 0 || data.attachments[0] is map))) &&
         (!('history' in data) || (data.history is list && data.history.size() <= 50 && (data.history.size() == 0 || data.history[0] is map))) &&
         (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() <= 160)) &&
-        (!('drivePdfUrl' in data) || (data.drivePdfUrl is string && data.drivePdfUrl.size() <= 500 && data.drivePdfUrl.matches('^https://.*$'))) &&
+        (!('drivePdfUrl' in data) || (data.drivePdfUrl is string && data.drivePdfUrl.size() <= 500 && (data.drivePdfUrl == '' || data.drivePdfUrl.matches('^https://.*$')))) &&
         (!('driveSavedAt' in data) || (data.driveSavedAt is string && data.driveSavedAt.size() <= 40)) &&
         (!('printedAt' in data) || (data.printedAt is string && data.printedAt.size() <= 40)) &&
         (!('completedAt' in data) || (data.completedAt is string && data.completedAt.size() <= 40)) &&
@@ -285,11 +326,11 @@ service cloud.firestore {
 
     // 4. Admins Registry (Permanent)
     match /admins/{adminUid} {
-      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
-      allow list: if isAdmin();
-      allow create: if isAdmin() && isValidId(adminUid) && isValidAdminMarker(incoming()) && incoming().createdAt == request.time;
-      allow update: if isAdmin() && isValidId(adminUid) && isValidAdminMarker(incoming()) && incoming().createdAt == existing().createdAt;
-      allow delete: if isAdmin() && isValidId(adminUid);
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isEmailAdmin() || isAdmin());
+      allow list: if isSignedIn() && (isEmailAdmin() || isAdmin());
+      allow create: if (isEmailAdmin() || isAdmin()) && isValidId(adminUid) && isValidAdminMarker(incoming()) && incoming().createdAt == request.time;
+      allow update: if (isEmailAdmin() || isAdmin()) && isValidId(adminUid) && isValidAdminMarker(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if (isEmailAdmin() || isAdmin()) && isValidId(adminUid);
     }
 
     // 5. Citizen User Profiles (Permanent, PII isolated to owner or Admin)
@@ -314,14 +355,14 @@ service cloud.firestore {
 
     // 6. Petugas Registry (Permanent — NEVER wiped on trial reset!)
     match /petugas/{petugasUid} {
-      allow get: if isSignedIn() && isValidId(petugasUid) && (request.auth.uid == petugasUid || isAdmin());
-      allow list: if isAdmin();
-      allow create: if isAdmin() && isValidId(petugasUid) &&
+      allow get: if isSignedIn() && isValidId(petugasUid) && (request.auth.uid == petugasUid || isEmailAdmin() || isAdmin());
+      allow list: if isSignedIn() && (isEmailAdmin() || isAdmin());
+      allow create: if (isEmailAdmin() || isAdmin()) && isValidId(petugasUid) &&
         isValidPetugas(incoming()) &&
         incoming().id == petugasUid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(petugasUid) &&
+      allow update: if (isEmailAdmin() || isAdmin()) && isValidId(petugasUid) &&
         isValidPetugas(incoming()) &&
         incoming().id == existing().id &&
         incoming().createdAt == existing().createdAt &&
@@ -331,52 +372,172 @@ service cloud.firestore {
           'email', 'phone', 'rt', 'rw', 'lingkungan', 'signatoryId',
           'active', 'updatedAtIso', 'updatedAt'
         ]);
-      allow delete: if isAdmin() && isValidId(petugasUid);
+      allow delete: if (isEmailAdmin() || isAdmin()) && isValidId(petugasUid);
     }
 
     // 7. Non-PII Supervisors Directory (Permanent)
     match /supervisors/{supervisorUid} {
-      allow get: if isSignedIn() && isValidId(supervisorUid) && (isAdmin() || isActivePetugas());
-      allow list: if (isAdmin() || isActivePetugas()) && resource.data.active == true;
-      allow create: if isAdmin() && isValidId(supervisorUid) &&
+      allow get: if isSignedIn() && isValidId(supervisorUid) && (isEmailAdmin() || isAdmin() || isActivePetugas());
+      allow list: if isSignedIn() && (isEmailAdmin() || isAdmin() || isActivePetugas()) && resource.data.active == true;
+      allow create: if (isEmailAdmin() || isAdmin()) && isValidId(supervisorUid) &&
         isValidSupervisorItem(incoming()) &&
         incoming().uid == supervisorUid &&
         incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(supervisorUid) &&
+      allow update: if (isEmailAdmin() || isAdmin()) && isValidId(supervisorUid) &&
         isValidSupervisorItem(incoming()) &&
         incoming().uid == existing().uid &&
         incoming().updatedAt == request.time;
-      allow delete: if isAdmin() && isValidId(supervisorUid);
+      allow delete: if (isEmailAdmin() || isAdmin()) && isValidId(supervisorUid);
+    }
+
+    // Single-fetch helpers to stay far below Firestore Rules get()/exists() & expression limits
+    function isAdminPermohonanUpdate(changed) {
+      return changed.hasOnly([
+        'ticketNumber', 'sequenceNumber', 'letterTitle', 'f13SubType',
+        'applicantEmail', 'applicantName', 'applicantNik', 'applicantPhone',
+        'rt', 'rw', 'lingkungan', 'status', 'source',
+        'assignedSignatoryId', 'assignedSupervisorUsername',
+        'declarationAccepted', 'declarationTimestamp',
+        'rtDeclarationAccepted', 'rwDeclarationAccepted',
+        'rejectionReason', 'rejectedByRole',
+        'formData', 'familyMembers', 'attachments', 'history',
+        'driveFileId', 'drivePdfUrl', 'driveSavedAt',
+        'printedAt', 'completedAt',
+        'updatedAtIso', 'updatedAt'
+      ]);
+    }
+
+    function canReadAsPetugas(p, docData) {
+      return p.get('active', false) == true && (
+        p.get('role', '') in ['ADMIN', 'SUPERVISOR', 'FRONT_OFFICE'] ||
+        (p.get('role', '') in ['RT', 'KETUA_RT'] &&
+          p.get('rt', '') != '' &&
+          p.get('rw', '') != '' &&
+          docData.rt == p.get('rt', '') &&
+          docData.rw == p.get('rw', '')) ||
+        (p.get('role', '') in ['RW', 'KETUA_RW'] &&
+          p.get('rw', '') != '' &&
+          docData.rw == p.get('rw', '') &&
+          isRwVisibleStatus(docData.status))
+      );
+    }
+
+    function canUpdateAsPetugas(p, existingData, incomingData, changed) {
+      return p.get('active', false) == true && (
+        // Tier 1c: Admin via petugas collection
+        (p.get('role', '') == 'ADMIN' && isAdminPermohonanUpdate(changed)) ||
+        // Tier 2: Ketua RT verifies matching RT & RW (supports 'RT' & 'KETUA_RT')
+        (p.get('role', '') in ['RT', 'KETUA_RT'] &&
+          p.get('rt', '') != '' &&
+          p.get('rw', '') != '' &&
+          existingData.rt == p.get('rt', '') &&
+          existingData.rw == p.get('rw', '') &&
+          existingData.get('status', '') == 'SUBMITTED_TO_RT' &&
+          incomingData.status in ['SUBMITTED_TO_RW', 'REJECTED_BY_RT'] &&
+          incomingData.rtDeclarationAccepted == true &&
+          changed.hasOnly([
+            'status', 'rtDeclarationAccepted', 'rejectionReason', 'rejectedByRole',
+            'history', 'updatedAtIso', 'updatedAt'
+          ])) ||
+        // Tier 3: Ketua RW verifies matching RW (supports 'RW' & 'KETUA_RW')
+        (p.get('role', '') in ['RW', 'KETUA_RW'] &&
+          p.get('rw', '') != '' &&
+          existingData.rw == p.get('rw', '') &&
+          existingData.get('status', '') == 'SUBMITTED_TO_RW' &&
+          incomingData.status in ['SUBMITTED_TO_FO', 'REJECTED_BY_RW'] &&
+          incomingData.rwDeclarationAccepted == true &&
+          changed.hasOnly([
+            'status', 'rwDeclarationAccepted', 'rejectionReason', 'rejectedByRole',
+            'history', 'updatedAtIso', 'updatedAt'
+          ])) ||
+        // Tier 4: Front Office (verifies RW-approved, prints/completes, Drive archive, attachments, resubmits FO rejected)
+        (p.get('role', '') == 'FRONT_OFFICE' && (
+          (existingData.get('status', '') == 'SUBMITTED_TO_FO' &&
+            incomingData.status in ['SUBMITTED_TO_SUPERVISOR', 'REJECTED_BY_FO'] &&
+            changed.hasOnly([
+              'status', 'assignedSignatoryId', 'assignedSupervisorUsername',
+              'rejectionReason', 'rejectedByRole', 'history', 'updatedAtIso', 'updatedAt'
+            ])) ||
+          (existingData.get('status', '') in ['READY_TO_PRINT', 'COMPLETED'] &&
+            incomingData.status == 'COMPLETED' &&
+            changed.hasOnly([
+              'status', 'printedAt', 'completedAt', 'history', 'updatedAtIso', 'updatedAt'
+            ])) ||
+          changed.hasOnly([
+            'driveFileId', 'drivePdfUrl', 'driveSavedAt', 'history', 'updatedAtIso', 'updatedAt'
+          ]) ||
+          ((existingData.get('source', '') == 'FRONT_OFFICE' ||
+              existingData.get('applicantUid', '') == request.auth.uid ||
+              existingData.get('status', '') in [
+                'SUBMITTED_TO_FO',
+                'SUBMITTED_TO_SUPERVISOR',
+                'READY_TO_PRINT',
+                'COMPLETED',
+                'REJECTED_BY_FO',
+                'REJECTED_BY_SUPERVISOR'
+              ]) &&
+            changed.hasOnly(['attachments', 'updatedAtIso', 'updatedAt'])) ||
+          (existingData.get('source', '') == 'FRONT_OFFICE' &&
+            isValidResubmitTransition(existingData.get('status', ''), incomingData.status) &&
+            isValidResubmitDeclarations(existingData, incomingData) &&
+            changed.hasOnly([
+              'status', 'applicantName', 'applicantNik', 'applicantPhone',
+              'rt', 'rw', 'lingkungan', 'declarationAccepted', 'declarationTimestamp',
+              'rtDeclarationAccepted', 'rwDeclarationAccepted',
+              'rejectionReason', 'rejectedByRole',
+              'formData', 'familyMembers', 'attachments', 'history', 'updatedAtIso', 'updatedAt'
+            ]))
+        )) ||
+        // Tier 5: Supervisor approves or rejects assigned applications (supports signatoryId & assignedSupervisorUsername)
+        (p.get('role', '') == 'SUPERVISOR' &&
+          existingData.get('status', '') == 'SUBMITTED_TO_SUPERVISOR' &&
+          (
+            p.get('signatoryId', '') == '' ||
+            existingData.get('assignedSignatoryId', '') == '' ||
+            existingData.get('assignedSignatoryId', '') == p.get('signatoryId', '') ||
+            (existingData.get('assignedSupervisorUsername', '') != '' &&
+              existingData.get('assignedSupervisorUsername', '') == p.get('username', ''))
+          ) &&
+          incomingData.status in ['READY_TO_PRINT', 'REJECTED_BY_SUPERVISOR'] &&
+          changed.hasOnly([
+            'status', 'rejectionReason', 'rejectedByRole', 'history', 'updatedAtIso', 'updatedAt'
+          ]))
+      );
+    }
+
+    function isPetugasWithRoles(roles) {
+      return hasPetugasDoc() &&
+        petugasData().get('active', false) == true &&
+        petugasData().get('role', '') in roles;
     }
 
     // 8. Permohonan Surat (Transaction — trial period until 01 Januari 2027)
     match /permohonan/{applicationId} {
       allow get: if isSignedIn() && isValidId(applicationId) && (
-        isAdmin() ||
-        isSupervisor() ||
-        isFrontOffice() ||
+        isEmailAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
         (isVerified() && existing().applicantUid == request.auth.uid) ||
-        (isKetuaRt() && existing().rt == petugasData().rt && existing().rw == petugasData().rw) ||
-        (isKetuaRw() && existing().rw == petugasData().rw && existing().status != 'SUBMITTED_TO_RT' && existing().status != 'REJECTED_BY_RT')
+        (hasPetugasDoc() && canReadAsPetugas(petugasData(), existing()))
       );
 
       allow list: if isSignedIn() && (
-        isAdmin() ||
-        isSupervisor() ||
-        isFrontOffice() ||
+        isEmailAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
         (isVerified() && resource.data.applicantUid == request.auth.uid) ||
-        (isKetuaRt() && resource.data.rt == petugasData().rt && resource.data.rw == petugasData().rw) ||
-        (isKetuaRw() && resource.data.rw == petugasData().rw && resource.data.status != 'SUBMITTED_TO_RT' && resource.data.status != 'REJECTED_BY_RT')
+        (hasPetugasDoc() && canReadAsPetugas(petugasData(), resource.data))
       );
 
-      allow create: if canCreatePermohonan() && isValidId(applicationId) &&
+      allow create: if isSignedIn() &&
+        isValidId(applicationId) &&
         isValidPermohonan(incoming()) &&
         incoming().id == applicationId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
-          (isFrontOffice() &&
+          isEmailAdmin() ||
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+          (isPetugasWithRoles(['ADMIN'])) ||
+          (isPetugasWithRoles(['FRONT_OFFICE']) &&
             incoming().applicantUid == request.auth.uid &&
             incoming().source == 'FRONT_OFFICE' &&
             incoming().status == 'SUBMITTED_TO_SUPERVISOR') ||
@@ -393,115 +554,65 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          // Tier 1: Admin full workflow & override access
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'ticketNumber', 'sequenceNumber', 'letterTitle', 'f13SubType',
-            'applicantEmail', 'applicantName', 'applicantNik', 'applicantPhone',
-            'rt', 'rw', 'lingkungan', 'status', 'source',
-            'assignedSignatoryId', 'assignedSupervisorUsername',
-            'declarationAccepted', 'declarationTimestamp',
-            'rtDeclarationAccepted', 'rwDeclarationAccepted',
-            'rejectionReason', 'rejectedByRole',
-            'formData', 'familyMembers', 'attachments', 'history',
-            'driveFileId', 'drivePdfUrl', 'driveSavedAt',
-            'printedAt', 'completedAt',
-            'updatedAtIso', 'updatedAt'
-          ])) ||
-          // Tier 2: Ketua RT verifies matching RT & RW
-          (isKetuaRt() &&
-            existing().rt == petugasData().rt &&
-            existing().rw == petugasData().rw &&
-            existing().status == 'SUBMITTED_TO_RT' &&
-            incoming().status in ['SUBMITTED_TO_RW', 'REJECTED_BY_RT'] &&
-            incoming().rtDeclarationAccepted == true &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'rtDeclarationAccepted', 'rejectionReason', 'rejectedByRole',
-              'history', 'updatedAtIso', 'updatedAt'
-            ])) ||
-          // Tier 3: Ketua RW verifies matching RW after RT approval
-          (isKetuaRw() &&
-            existing().rw == petugasData().rw &&
-            existing().status == 'SUBMITTED_TO_RW' &&
-            incoming().status in ['SUBMITTED_TO_FO', 'REJECTED_BY_RW'] &&
-            incoming().rwDeclarationAccepted == true &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'rwDeclarationAccepted', 'rejectionReason', 'rejectedByRole',
-              'history', 'updatedAtIso', 'updatedAt'
-            ])) ||
-          // Tier 4a: Front Office verifies RW-approved applications
-          (isFrontOffice() &&
-            existing().status == 'SUBMITTED_TO_FO' &&
-            incoming().status in ['SUBMITTED_TO_SUPERVISOR', 'REJECTED_BY_FO'] &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'assignedSignatoryId', 'assignedSupervisorUsername',
-              'rejectionReason', 'rejectedByRole', 'history', 'updatedAtIso', 'updatedAt'
-            ])) ||
-          // Tier 4b: Front Office prints / marks completed or saves Google Drive archive link
-          (isFrontOffice() &&
-            existing().status in ['READY_TO_PRINT', 'COMPLETED'] &&
-            incoming().status == 'COMPLETED' &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'printedAt', 'completedAt', 'history', 'updatedAtIso', 'updatedAt'
-            ])) ||
-          (isFrontOffice() &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'driveFileId', 'drivePdfUrl', 'driveSavedAt', 'history', 'updatedAtIso', 'updatedAt'
-            ])) ||
-          // Tier 4c: Front Office updates attachments metadata or resubmits FO-sourced rejected app
-          (isFrontOffice() &&
-            (existing().source == 'FRONT_OFFICE' || existing().status == 'SUBMITTED_TO_FO') &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['attachments', 'updatedAtIso', 'updatedAt'])) ||
-          (isFrontOffice() &&
-            existing().source == 'FRONT_OFFICE' &&
-            existing().status in ['REJECTED_BY_RT', 'REJECTED_BY_RW', 'REJECTED_BY_FO', 'REJECTED_BY_SUPERVISOR'] &&
-            incoming().status == 'SUBMITTED_TO_SUPERVISOR' &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'applicantName', 'applicantNik', 'applicantPhone',
-              'rt', 'rw', 'lingkungan', 'declarationAccepted', 'declarationTimestamp',
-              'rejectionReason', 'rejectedByRole',
-              'formData', 'familyMembers', 'history', 'updatedAtIso', 'updatedAt'
-            ])) ||
-          // Tier 5: Supervisor approves or rejects assigned applications
-          (isSupervisor() &&
-            existing().status == 'SUBMITTED_TO_SUPERVISOR' &&
-            (!('signatoryId' in petugasData()) || existing().assignedSignatoryId == petugasData().signatoryId) &&
-            incoming().status in ['READY_TO_PRINT', 'REJECTED_BY_SUPERVISOR'] &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'rejectionReason', 'rejectedByRole', 'history', 'updatedAtIso', 'updatedAt'
-            ])) ||
-          // Tier 6: Owner citizen resubmits rejected application or updates own attachments metadata
+          // Tier 1a: Bootstrap email admin (0 DB reads)
+          (isEmailAdmin() && isAdminPermohonanUpdate(incoming().diff(existing()).affectedKeys())) ||
+          // Tier 1b: Explicit admins marker doc (1 exists read)
+          (exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+            isAdminPermohonanUpdate(incoming().diff(existing()).affectedKeys())) ||
+          // Tiers 1c–5: Single petugas doc fetch (1 exists + 1 get, ZERO repeated lookups!)
+          (hasPetugasDoc() &&
+            canUpdateAsPetugas(
+              petugasData(),
+              existing(),
+              incoming(),
+              incoming().diff(existing()).affectedKeys()
+            )) ||
+          // Tier 6: Owner citizen resubmits rejected application or updates own attachments metadata (0 DB reads)
           (isVerified() &&
             existing().applicantUid == request.auth.uid &&
-            existing().status in ['REJECTED_BY_RT', 'REJECTED_BY_RW', 'REJECTED_BY_FO', 'REJECTED_BY_SUPERVISOR'] &&
-            incoming().status == 'SUBMITTED_TO_RT' &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'applicantName', 'applicantNik', 'applicantPhone',
-              'rt', 'rw', 'lingkungan', 'declarationAccepted', 'declarationTimestamp',
-              'rejectionReason', 'rejectedByRole',
-              'formData', 'familyMembers', 'history', 'updatedAtIso', 'updatedAt'
-            ])) ||
-          (isVerified() &&
-            existing().applicantUid == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['attachments', 'updatedAtIso', 'updatedAt']))
+            (
+              (isValidResubmitTransition(existing().get('status', ''), incoming().status) &&
+                isValidResubmitDeclarations(existing(), incoming()) &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'applicantName', 'applicantNik', 'applicantPhone',
+                  'rt', 'rw', 'lingkungan', 'declarationAccepted', 'declarationTimestamp',
+                  'rtDeclarationAccepted', 'rwDeclarationAccepted',
+                  'rejectionReason', 'rejectedByRole',
+                  'formData', 'familyMembers', 'attachments', 'history', 'updatedAtIso', 'updatedAt'
+                ])) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['attachments', 'updatedAtIso', 'updatedAt'])
+            ))
         );
 
-      allow delete: if isAdmin() && isValidId(applicationId);
+      allow delete: if (isEmailAdmin() || isAdmin()) && isValidId(applicationId);
     }
 
     // 9. Rekap Pelayanan (Transaction — aggregated stats, resettable by Admin)
     match /rekap/{rekapId} {
-      allow get: if isSignedIn() && isValidId(rekapId) && (isAdmin() || isFrontOffice() || isSupervisor());
-      allow list: if isAdmin() || isFrontOffice() || isSupervisor();
-      allow create: if isValidId(rekapId) &&
+      allow get: if isSignedIn() && isValidId(rekapId) && (
+        isEmailAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        isActivePetugas() ||
+        isVerified()
+      );
+      allow list: if isSignedIn() && (
+        isEmailAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        isPetugasWithRoles(['ADMIN', 'FRONT_OFFICE', 'SUPERVISOR'])
+      );
+      allow create: if isSignedIn() &&
+        isValidId(rekapId) &&
         isValidRekap(incoming()) &&
         incoming().id == rekapId &&
         incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
+          isEmailAdmin() ||
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
           isActivePetugas() ||
-          (isVerified() && incoming().total == 1 && (!('completed' in incoming()) || incoming().completed == 0))
+          (isVerified() && incoming().total in [0, 1] && incoming().get('completed', 0) == 0)
         );
-      allow update: if isValidId(rekapId) &&
+      allow update: if isSignedIn() &&
+        isValidId(rekapId) &&
         isValidRekap(incoming()) &&
         incoming().id == existing().id &&
         incoming().updatedAt == request.time &&
@@ -509,49 +620,77 @@ service cloud.firestore {
           'total', 'completed', 'byLetterCode', 'byStatus', 'updatedAtIso', 'updatedAt'
         ]) &&
         (
-          isAdmin() ||
+          isEmailAdmin() ||
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
           isActivePetugas() ||
-          (isVerified() && incoming().total == existing().total + 1)
+          (isVerified() &&
+            incoming().get('completed', 0) == existing().get('completed', 0) &&
+            (incoming().total == existing().total + 1 || incoming().total == existing().total))
         );
-      allow delete: if isAdmin() && isValidId(rekapId);
+      allow delete: if (isEmailAdmin() || isAdmin()) && isValidId(rekapId);
     }
 
     // 10. Log Aktivitas (Transaction — append-only immutable audit log, resettable only by Admin)
     match /log_aktivitas/{logId} {
       allow get: if isSignedIn() && isValidId(logId) && (
-        isAdmin() ||
-        isSupervisor() ||
-        isFrontOffice() ||
+        isEmailAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        isPetugasWithRoles(['ADMIN', 'SUPERVISOR', 'FRONT_OFFICE']) ||
+        (isActivePetugas() && existing().actorUid == request.auth.uid) ||
         (isVerified() && existing().actorUid == request.auth.uid)
       );
-      allow list: if isAdmin() || isSupervisor() || isFrontOffice();
-      allow create: if (isAdmin() || isActivePetugas() || isVerified()) &&
+      allow list: if isSignedIn() && (
+        isEmailAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        isPetugasWithRoles(['ADMIN', 'SUPERVISOR', 'FRONT_OFFICE'])
+      );
+      allow create: if isSignedIn() &&
         isValidId(logId) &&
         isValidLogAktivitas(incoming()) &&
         incoming().id == logId &&
         incoming().actorUid == request.auth.uid &&
-        incoming().createdAt == request.time;
+        incoming().createdAt == request.time &&
+        (
+          isEmailAdmin() ||
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+          isActivePetugas() ||
+          isVerified()
+        );
       allow update: if false;
-      allow delete: if isAdmin() && isValidId(logId);
+      allow delete: if (isEmailAdmin() || isAdmin()) && isValidId(logId);
     }
 
     // 11. Atomic Ticket Sequence Counters
     match /counters/{counterId} {
-      allow get: if isSignedIn() && isValidId(counterId) && (isAdmin() || isFrontOffice() || isVerified());
-      allow create: if isValidId(counterId) &&
-        isValidCounter(incoming()) &&
-        incoming().updatedAt == request.time &&
-        (isAdmin() || ((isFrontOffice() || isVerified()) && incoming().nextSequence == 2));
-      allow update: if isValidId(counterId) &&
+      allow get: if isSignedIn() && isValidId(counterId) && (
+        isEmailAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        isPetugasWithRoles(['ADMIN', 'FRONT_OFFICE']) ||
+        isVerified()
+      );
+      allow create: if isSignedIn() &&
+        isValidId(counterId) &&
         isValidCounter(incoming()) &&
         incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
-          ((isFrontOffice() || isVerified()) &&
+          isEmailAdmin() ||
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+          isPetugasWithRoles(['ADMIN']) ||
+          ((isPetugasWithRoles(['FRONT_OFFICE']) || isVerified()) && incoming().nextSequence == 2)
+        );
+      allow update: if isSignedIn() &&
+        isValidId(counterId) &&
+        isValidCounter(incoming()) &&
+        incoming().updatedAt == request.time &&
+        (
+          isEmailAdmin() ||
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+          isPetugasWithRoles(['ADMIN']) ||
+          ((isPetugasWithRoles(['FRONT_OFFICE']) || isVerified()) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['year', 'nextSequence', 'updatedAt']) &&
             incoming().nextSequence == existing().nextSequence + 1)
         );
-      allow delete: if isAdmin() && isValidId(counterId);
+      allow delete: if (isEmailAdmin() || isAdmin()) && isValidId(counterId);
     }
 
     // 12. Forgot Password Requests (create validated, read/update/delete Admin-only)

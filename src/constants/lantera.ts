@@ -104,6 +104,61 @@ export const SIGNATORIES: Record<SignatoryId, Signatory> = {
 
 export const SIGNATORY_LIST: Signatory[] = Object.values(SIGNATORIES);
 
+export const SUPERVISOR_USERNAME_SIGNATORY_MAP: Record<string, SignatoryId> = {
+  spv01: 'LURAH',
+  spv02: 'SEKLUR',
+  spv03: 'KASI_PEMERINTAHAN',
+  spv04: 'KASI_EKBANG',
+  spv05: 'KASI_KESMAS',
+};
+
+export function resolveSupervisorSignatoryId(user: {
+  signatoryId?: SignatoryId;
+  username?: string;
+  email?: string;
+}): SignatoryId | undefined {
+  if (user.signatoryId && user.signatoryId in SIGNATORIES) {
+    return user.signatoryId;
+  }
+  const uname = (user.username || '').trim().toLowerCase();
+  if (uname && uname in SUPERVISOR_USERNAME_SIGNATORY_MAP) {
+    return SUPERVISOR_USERNAME_SIGNATORY_MAP[uname];
+  }
+  const emailPrefix = (user.email || '').split('@')[0]?.trim().toLowerCase() || '';
+  if (emailPrefix && emailPrefix in SUPERVISOR_USERNAME_SIGNATORY_MAP) {
+    return SUPERVISOR_USERNAME_SIGNATORY_MAP[emailPrefix];
+  }
+  return undefined;
+}
+
+export function matchesSupervisorAssignment(
+  app: {
+    assignedSignatoryId?: string;
+    hasAssignedSignatory?: boolean;
+    assignedSupervisorUsername?: string;
+  },
+  user: {
+    signatoryId?: SignatoryId;
+    username?: string;
+    email?: string;
+  }
+): boolean {
+  const supUsername = (user.username || '').trim().toLowerCase();
+  const appUsername = (app.assignedSupervisorUsername || '').trim().toLowerCase();
+  if (appUsername) {
+    return Boolean(supUsername) && appUsername === supUsername;
+  }
+  if (app.hasAssignedSignatory === false) {
+    return false;
+  }
+  const appSignatory = (app.assignedSignatoryId || '').trim();
+  const supSignatory = resolveSupervisorSignatoryId(user);
+  if (!appSignatory || !supSignatory) {
+    return false;
+  }
+  return appSignatory === supSignatory;
+}
+
 export const ROLE_LABELS: Record<UserRole, string> = {
   WARGA: 'Warga',
   KETUA_RT: 'Ketua RT',
@@ -560,6 +615,141 @@ export function getFullAddress(
   parts.push(`RT. ${rt.padStart(3, '0')} RW. ${rw.padStart(3, '0')}`);
   if (includeKelurahan) parts.push(KELURAHAN_INFO.wilayahSuffix);
   return parts.join(' ');
+}
+
+export interface AddressDisplayOptions {
+  trailingDot?: boolean;
+  streetName?: string;
+  houseNumber?: string;
+}
+
+export function formatStreetAddressLine(
+  alamatDetail?: string,
+  streetName?: string,
+  houseNumber?: string
+): string {
+  const cleanPart = (raw?: string): string =>
+    (raw || '')
+      .replace(/\s+/g, ' ')
+      .replace(/^[,;.\s]+/, '')
+      .replace(/[,;\s]+$/, '')
+      .trim();
+
+  const hasKnownPrefix = (text: string): boolean =>
+    /^(jl\.|jl\s|jln\.|jln\s|jalan\s|gg\.|gg\s|gang\s|dusun\s|dsn\.|dsn\s|kp\.|kp\s|kampung\s|blok\s|perum\.|perum\s|perumahan\s|komp\.|komp\s|komplek\s|kompleks\s|kav\.|kav\s|kavling\s|no\.|no\s+\d|nomor\s|rt\.|rw\.|lingk\.|lingkungan\s)/i.test(
+      text
+    );
+
+  const normalizeStreetText = (text: string): string =>
+    text
+      .replace(/^((?:jl|jln|jalan)\.|(?:jl|jln|jalan)\s+)\s*/i, 'Jl. ')
+      .replace(/\b(?:no|nomor)\.\s*/gi, 'No. ')
+      .replace(/\b(?:no|nomor)\s+(?=\d)/gi, 'No. ')
+      .replace(/\s*,\s*(No\.\s*)/gi, ' $1')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/[,;\s]+$/, '')
+      .trim();
+
+  const stripTrailingPeriod = (text: string): string =>
+    text.replace(/\.\s*$/, (m) => {
+      if (/\b(?:Jl|Jln|Gg|Dsn|Kp|Perum|Komp|Kav|No|Dr|H|Hj)\.$/i.test(text)) return m;
+      return '';
+    });
+
+  const cleanStreet = cleanPart(streetName);
+  const cleanHouseNo = cleanPart(houseNumber);
+
+  if (cleanStreet || cleanHouseNo) {
+    const parts: string[] = [];
+    if (cleanStreet && cleanStreet !== '-' && !/^(?:jl|jln|jalan)\.?$/i.test(cleanStreet)) {
+      let s = normalizeStreetText(cleanStreet);
+      if (!hasKnownPrefix(s)) {
+        s = `Jl. ${s}`;
+      }
+      s = stripTrailingPeriod(s);
+      if (s && !/^Jl\.\s*$/i.test(s)) parts.push(s);
+    }
+    if (cleanHouseNo && cleanHouseNo !== '-') {
+      const n = cleanHouseNo
+        .replace(/^(?:no|nomor)\.?\s*/i, '')
+        .replace(/[,;.\s]+$/, '')
+        .trim();
+      if (n) parts.push(`No. ${n}`);
+    }
+    return parts.join(' ').replace(/\s{2,}/g, ' ').trim();
+  }
+
+  const rawDetail = cleanPart(alamatDetail);
+  if (!rawDetail || rawDetail === '-' || /^(?:jl|jln|jalan|no|nomor)\.?$/i.test(rawDetail)) {
+    return '';
+  }
+
+  let line = normalizeStreetText(rawDetail);
+  line = stripTrailingPeriod(line);
+  if (!line || /^(?:jl|no)\.\s*$/i.test(line)) return '';
+
+  if (!hasKnownPrefix(line)) {
+    line = `Jl. ${line}`;
+  }
+
+  return line.replace(/\s{2,}/g, ' ').trim();
+}
+
+export function getAddressDisplayLines(
+  alamatDetail: string | undefined,
+  lingkungan: string,
+  rt: string,
+  rw: string,
+  options?: AddressDisplayOptions
+): string[] {
+  const streetLine = formatStreetAddressLine(
+    alamatDetail,
+    options?.streetName,
+    options?.houseNumber
+  );
+  const lineParts: string[] = [];
+  if (lingkungan && lingkungan.trim()) {
+    lineParts.push(`Lingkungan ${lingkungan.trim()}`);
+  }
+  lineParts.push(`RT. ${rt.padStart(3, '0')} RW. ${rw.padStart(3, '0')}`);
+  const wilayahLine = lineParts.join(' ');
+  const kelurahanLine = options?.trailingDot
+    ? `${KELURAHAN_INFO.wilayahSuffix}.`
+    : KELURAHAN_INFO.wilayahSuffix;
+
+  if (streetLine) {
+    return [streetLine, wilayahLine, kelurahanLine];
+  }
+  return [wilayahLine, kelurahanLine];
+}
+
+export function getCustomOrDefaultAddressLines(
+  customAddress: string | undefined,
+  sameAsApplicant: boolean,
+  applicantFullAddress: string,
+  defaultLines: string[],
+  trailingDot = false
+): string[] {
+  const trimmed = (customAddress || '').trim();
+  if (sameAsApplicant || !trimmed || trimmed === applicantFullAddress.trim()) {
+    return defaultLines;
+  }
+  const kelurahanLine = trailingDot
+    ? `${KELURAHAN_INFO.wilayahSuffix}.`
+    : KELURAHAN_INFO.wilayahSuffix;
+  if (trimmed.toLowerCase().includes('kelurahan mekarsari')) {
+    return [trimmed];
+  }
+  const idxLingkungan = trimmed.search(/\bLingkungan\s+/i);
+  if (idxLingkungan > 0) {
+    const streetPart = trimmed.slice(0, idxLingkungan).replace(/[,;\s]+$/, '').trim();
+    const wilayahPart = trimmed.slice(idxLingkungan).trim();
+    const formattedStreet = formatStreetAddressLine(streetPart);
+    return formattedStreet
+      ? [formattedStreet, wilayahPart, kelurahanLine]
+      : [wilayahPart, kelurahanLine];
+  }
+  return [trimmed, kelurahanLine];
 }
 
 function normalizeWilayahTerms(text: string): string {

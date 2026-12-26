@@ -45,6 +45,10 @@
   text-align: justify;
 }
 
+.print-only {
+  display: none;
+}
+
 @media print {
   @page {
     size: 210mm 297mm;
@@ -53,6 +57,10 @@
   @page f4-landscape {
     size: 330mm 215mm;
     margin: 0;
+  }
+  @page rekap-landscape {
+    size: 297mm 210mm;
+    margin: 10mm;
   }
   html,
   body {
@@ -103,5 +111,15 @@
     width: 330mm !important;
     max-width: 330mm !important;
     height: 215mm !important;
+  }
+  .rekap-print-sheet {
+    page: rekap-landscape;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-family: Arial, Helvetica, sans-serif !important;
+  }
+  .rekap-print-sheet * {
+    font-family: Arial, Helvetica, sans-serif !important;
   }
 }

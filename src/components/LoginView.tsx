@@ -86,10 +86,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
       {/* Left civic identity panel */}
-      <aside className="lg:w-[54%] bg-[#0F2942] text-white flex flex-col justify-between p-8 sm:p-12 lg:p-16">
+      <aside className="lg:w-[54%] bg-[#0F2942] text-white flex flex-col justify-between p-5 sm:p-10 lg:p-16">
         <div>
-          <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-lg bg-white p-1.5 flex items-center justify-center shrink-0">
+          <div className="flex items-center gap-3 sm:gap-4">
+            <div className="w-11 h-11 sm:w-14 sm:h-14 rounded-lg bg-white p-1.5 flex items-center justify-center shrink-0">
               <img
                 src={KOTA_BANJAR_LOGO}
                 alt="Lambang Kota Banjar"
@@ -97,21 +97,21 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 referrerPolicy="no-referrer"
               />
             </div>
-            <div>
-              <p className="text-xs font-medium tracking-wide text-blue-200">
+            <div className="min-w-0">
+              <p className="text-[11px] sm:text-xs font-medium tracking-wide text-blue-200 leading-snug">
                 Pemerintah Kota Banjar · Kecamatan Banjar
               </p>
-              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+              <h1 className="text-lg sm:text-2xl font-bold tracking-tight text-white leading-tight">
                 LANTERA Kelurahan Mekarsari
               </h1>
             </div>
           </div>
 
-          <div className="mt-12 max-w-xl">
-            <h2 className="text-3xl sm:text-4xl font-bold tracking-tight leading-tight text-white text-balance">
+          <div className="mt-6 sm:mt-10 lg:mt-12 max-w-xl">
+            <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight leading-tight text-white text-balance">
               Layanan Administrasi Terpadu yang Cepat, Transparan, dan Terlacak
             </h2>
-            <p className="mt-4 text-sm sm:text-base text-slate-300 leading-relaxed">
+            <p className="mt-3 sm:mt-4 text-xs sm:text-base text-slate-300 leading-relaxed">
               Ajukan surat keterangan secara mandiri dari rumah, pantau verifikasi berjenjang
               mulai dari Ketua RT, Ketua RW, dan Front Office secara real-time,
               dan terima notifikasi WhatsApp saat dokumen siap diambil.
@@ -119,7 +119,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </div>
         </div>
 
-        <div className="mt-10 pt-6 border-t border-white/15 text-xs text-slate-400 flex flex-wrap gap-x-3 gap-y-1">
+        <div className="mt-5 pt-4 sm:mt-8 sm:pt-5 lg:mt-10 lg:pt-6 border-t border-white/15 text-[11px] sm:text-xs text-slate-400 flex flex-wrap gap-x-2.5 gap-y-1">
           <span>Jl. Tentara Pelajar No. 12, Banjar 46321</span>
           <span aria-hidden="true">·</span>
           <span>Telp. (0265) 744323</span>
@@ -129,10 +129,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
       </aside>
 
       {/* Right login card panel */}
-      <main className="flex-1 flex items-center justify-center p-6 sm:p-10 lg:p-16">
-        <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl p-8">
-          <div className="mb-7">
-            <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
+      <main className="flex-1 flex items-center justify-center p-4 sm:p-10 lg:p-16">
+        <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl p-5 sm:p-8">
+          <div className="mb-5 sm:mb-7">
+            <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
               Masuk ke LANTERA
             </h2>
             <p className="mt-1.5 text-sm text-slate-600">
@@ -151,7 +151,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             type="button"
             disabled={isBusy}
             onClick={onGoogleLogin}
-            className="w-full flex items-center justify-center gap-3 px-4 py-2.5 bg-white border border-slate-300 rounded-lg text-sm font-semibold text-slate-800 hover:bg-slate-50 hover:border-slate-400 transition-colors disabled:opacity-60 whitespace-nowrap"
+            className="w-full flex items-center justify-center gap-2.5 sm:gap-3 px-3 sm:px-4 py-2.5 bg-white border border-slate-300 rounded-lg text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-50 hover:border-slate-400 transition-colors disabled:opacity-60 text-center leading-snug"
           >
             <svg className="w-5 h-5 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
               <path
@@ -225,7 +225,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer select-none">
                 <input
                   type="checkbox"

@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Bar,
   BarChart,
@@ -9,8 +10,31 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { AlertTriangle, Check, Download, History, Plus, RefreshCw, ShieldCheck, Trash2, UserPlus, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  History,
+  Plus,
+  Printer,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { OfficialRekapPrintSheet } from './OfficialRekapPrintSheet';
+import {
+  buildOfficialRekapRows,
+  exportOfficialRekapCsv,
+  exportOfficialRekapExcel,
+  formatOfficialJabatan,
+  formatPeriodBannerLabel,
+  type OfficialRekapIdentity,
+} from '../lib/rekapExport';
 import {
   formatDateTimeId,
   getLingkunganForRw,
@@ -18,6 +42,8 @@ import {
   getRwOptionsForLingkungan,
   LETTER_DEFINITIONS,
   LINGKUNGAN_OPTIONS,
+  matchesSupervisorAssignment,
+  resolveSupervisorSignatoryId,
   ROLE_LABELS,
   RW_OPTIONS,
   SIGNATORIES,
@@ -54,7 +80,7 @@ interface AdminConsoleViewProps {
   isAdmin: boolean;
   onRefreshStaff: () => Promise<void>;
   onRefreshLogs?: () => Promise<void>;
-  onResetTrial?: () => Promise<void>;
+  onResetTrial?: (options?: { deleteLogs?: boolean }) => Promise<void>;
   onSelectApp: (app: LetterApplication) => void;
 }
 
@@ -81,6 +107,18 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   const [filterCode, setFilterCode] = useState('ALL');
   const [filterRw, setFilterRw] = useState('ALL');
   const [filterLingk, setFilterLingk] = useState('ALL');
+  const [recapRoleFilter, setRecapRoleFilter] = useState<'ALL' | 'FRONT_OFFICE' | 'SUPERVISOR' | 'KETUA_RW' | 'KETUA_RT'>('ALL');
+  const [recapSearch, setRecapSearch] = useState('');
+  const [expandedAccountKeys, setExpandedAccountKeys] = useState<Record<string, boolean>>({});
+  const [selectedOfficialAccountKey, setSelectedOfficialAccountKey] = useState<string>('__GLOBAL__');
+  const [excelExportBusy, setExcelExportBusy] = useState(false);
+  const [isPrintingRekap, setIsPrintingRekap] = useState(false);
+
+  useEffect(() => {
+    const handleAfterPrint = () => setIsPrintingRekap(false);
+    window.addEventListener('afterprint', handleAfterPrint);
+    return () => window.removeEventListener('afterprint', handleAfterPrint);
+  }, []);
 
   // Staff creation form
   const [showAddStaff, setShowAddStaff] = useState(false);
@@ -99,7 +137,15 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [resetTrialOpen, setResetTrialOpen] = useState(false);
   const [resetTrialConfirmText, setResetTrialConfirmText] = useState('');
+  const [resetConfirmCheckMain, setResetConfirmCheckMain] = useState(false);
+  const [resetConfirmCheckLogs, setResetConfirmCheckLogs] = useState(false);
   const [resetTrialBusy, setResetTrialBusy] = useState(false);
+  const [archivePeriod, setArchivePeriod] = useState<'HARIAN' | 'BULANAN' | 'TAHUNAN' | 'SEMUA'>('SEMUA');
+  const [archiveDate, setArchiveDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [archiveMonth, setArchiveMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [archiveYear, setArchiveYear] = useState(() => String(new Date().getFullYear()));
+  const [archiveExportBusy, setArchiveExportBusy] = useState(false);
+  const [archiveNotice, setArchiveNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [dirSearch, setDirSearch] = useState('');
   const [dirFilter, setDirFilter] = useState<'ALL' | 'RW' | 'RT'>('ALL');
 
@@ -133,18 +179,446 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const normalizeActorKey = (raw?: string): string =>
+    (raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+  const normalizeStaffRole = (raw?: string): Exclude<UserRole, 'WARGA'> => {
+    if (raw === 'RT') return 'KETUA_RT';
+    if (raw === 'RW') return 'KETUA_RW';
+    if (raw === 'FRONT_OFFICE' || raw === 'SUPERVISOR' || raw === 'KETUA_RT' || raw === 'KETUA_RW' || raw === 'ADMIN') {
+      return raw;
+    }
+    return 'KETUA_RT';
+  };
+
+  const isInSelectedPeriod = (iso?: string): boolean => {
+    const value = iso || '';
+    if (period === 'HARIAN') return value.slice(0, 10) === selectedDate;
+    if (period === 'BULANAN') return value.slice(0, 7) === selectedMonth;
+    return value.slice(0, 4) === selectedYear;
+  };
+
+  const resolveScopeLabel = (acc: {
+    role: UserRole;
+    username: string;
+    rt?: string;
+    rw?: string;
+    lingkungan?: string;
+    signatoryId?: SignatoryId;
+  }): string => {
+    if (acc.role === 'FRONT_OFFICE') return 'Layanan Loket';
+    if (acc.role === 'SUPERVISOR') {
+      const sigId = resolveSupervisorSignatoryId(acc);
+      return sigId ? SIGNATORIES[sigId].label : 'Supervisor';
+    }
+    if (acc.role === 'KETUA_RW') {
+      return `RW ${acc.rw || '-'}${acc.lingkungan ? ` · ${acc.lingkungan}` : ''}`;
+    }
+    if (acc.role === 'KETUA_RT') {
+      return `RT ${acc.rt || '-'} / RW ${acc.rw || '-'}`;
+    }
+    return ROLE_LABELS[acc.role];
+  };
+
+  type ServiceStatusCounts = {
+    belumDiproses: number;
+    disetujui: number;
+    dikembalikan: number;
+    selesai: number;
+    total: number;
+  };
+
+  type AccountRecapRow = {
+    key: string;
+    id: string;
+    username: string;
+    displayName: string;
+    role: Exclude<UserRole, 'WARGA'>;
+    scopeLabel: string;
+    rt?: string;
+    rw?: string;
+    signatoryId?: SignatoryId;
+    active: boolean;
+    byLetterCode: Record<string, ServiceStatusCounts>;
+    statusTotals: ServiceStatusCounts;
+    totalSurat: number;
+    apps: LetterApplication[];
+  };
+
+  const createEmptyServiceCounts = (): ServiceStatusCounts => ({
+    belumDiproses: 0,
+    disetujui: 0,
+    dikembalikan: 0,
+    selesai: 0,
+    total: 0,
+  });
+
+  const classifyStatusForRole = (
+    role: Exclude<UserRole, 'WARGA'>,
+    status: LetterApplication['status']
+  ): keyof Omit<ServiceStatusCounts, 'total'> => {
+    if (status.startsWith('REJECTED')) return 'dikembalikan';
+    if (status === 'READY_TO_PRINT' || status === 'COMPLETED') return 'selesai';
+    if (role === 'KETUA_RT') {
+      return status === 'SUBMITTED_TO_RT' ? 'belumDiproses' : 'disetujui';
+    }
+    if (role === 'KETUA_RW') {
+      return status === 'SUBMITTED_TO_RW' ? 'belumDiproses' : 'disetujui';
+    }
+    if (role === 'FRONT_OFFICE') {
+      if (
+        status === 'SUBMITTED_TO_FO' ||
+        status === 'SUBMITTED_TO_RT' ||
+        status === 'SUBMITTED_TO_RW'
+      ) {
+        return 'belumDiproses';
+      }
+      return 'disetujui';
+    }
+    if (role === 'SUPERVISOR') {
+      return status === 'SUBMITTED_TO_SUPERVISOR' ? 'belumDiproses' : 'disetujui';
+    }
+    return 'belumDiproses';
+  };
+
+  const roleSortOrder: Record<Exclude<UserRole, 'WARGA'>, number> = {
+    FRONT_OFFICE: 1,
+    SUPERVISOR: 2,
+    KETUA_RW: 3,
+    KETUA_RT: 4,
+    ADMIN: 5,
+  };
+
+  // Lookup map to map permohonan history entries to exact Firebase Auth UID via log_aktivitas
+  const logActorUidLookup = useMemo(() => {
+    const exact = new Map<string, string>();
+    const byName = new Map<string, string>();
+    for (const log of logAktivitas) {
+      if (!log.actorUid) continue;
+      if (log.applicationId && log.action && log.timestampIso) {
+        exact.set(`${log.applicationId}|${log.action}|${log.timestampIso}`, log.actorUid);
+      }
+      if (log.applicationId && log.action && log.actorName) {
+        byName.set(`${log.applicationId}|${log.action}|${normalizeActorKey(log.actorName)}`, log.actorUid);
+      }
+    }
+    return { exact, byName };
+  }, [logAktivitas]);
+
+  // Strict per-account per-letter-code recap (never leaks other accounts or global totals to non-ADMIN)
+  const { accountRecapRows, touchedAppIdsForCurrentUser } = useMemo(() => {
+    const seedAccounts: AccountRecapRow[] = [];
+    const byKey = new Map<string, AccountRecapRow>();
+    const byUid = new Map<string, AccountRecapRow>();
+    const byRoleName = new Map<string, AccountRecapRow>();
+    const byRwOnly = new Map<string, AccountRecapRow[]>();
+    const byRtRw = new Map<string, AccountRecapRow[]>();
+
+    const registerAccount = (row: AccountRecapRow) => {
+      byKey.set(row.key, row);
+      seedAccounts.push(row);
+      if (row.id) byUid.set(row.id, row);
+      const dispKey = `${row.role}|${normalizeActorKey(row.displayName)}`;
+      const userKey = `${row.role}|${normalizeActorKey(row.username)}`;
+      if (normalizeActorKey(row.displayName) && !byRoleName.has(dispKey)) byRoleName.set(dispKey, row);
+      if (normalizeActorKey(row.username) && !byRoleName.has(userKey)) byRoleName.set(userKey, row);
+      if (row.role === 'KETUA_RW' && row.rw) {
+        const list = byRwOnly.get(row.rw) || [];
+        list.push(row);
+        byRwOnly.set(row.rw, list);
+      }
+      if (row.role === 'KETUA_RT' && row.rw && row.rt) {
+        const tKey = `${row.rw}|${row.rt}`;
+        const list = byRtRw.get(tKey) || [];
+        list.push(row);
+        byRtRw.set(tKey, list);
+      }
+    };
+
+    if (isAdmin) {
+      for (const s of staffList) {
+        const normalizedRole = normalizeStaffRole(s.role);
+        if (normalizedRole === 'ADMIN') continue;
+        const resolvedSig =
+          normalizedRole === 'SUPERVISOR'
+            ? resolveSupervisorSignatoryId({ username: s.username, signatoryId: s.signatoryId })
+            : undefined;
+        registerAccount({
+          key: s.id || `${normalizedRole}:${s.username}`,
+          id: s.id,
+          username: s.username,
+          displayName: s.displayName || s.username,
+          role: normalizedRole,
+          scopeLabel: resolveScopeLabel({
+            role: normalizedRole,
+            username: s.username,
+            rt: s.rt,
+            rw: s.rw,
+            lingkungan: s.lingkungan,
+            signatoryId: resolvedSig,
+          }),
+          rt: s.rt,
+          rw: s.rw,
+          signatoryId: resolvedSig,
+          active: s.active !== false,
+          byLetterCode: {},
+          statusTotals: createEmptyServiceCounts(),
+          totalSurat: 0,
+          apps: [],
+        });
+      }
+    } else if (currentUser.role !== 'WARGA') {
+      const normalizedRole = normalizeStaffRole(currentUser.role);
+      const resolvedSig =
+        normalizedRole === 'SUPERVISOR' ? resolveSupervisorSignatoryId(currentUser) : undefined;
+      registerAccount({
+        key: currentUser.id || `${normalizedRole}:${currentUser.username}`,
+        id: currentUser.id,
+        username: currentUser.username,
+        displayName: currentUser.displayName || currentUser.username,
+        role: normalizedRole,
+        scopeLabel: resolveScopeLabel({
+          role: normalizedRole,
+          username: currentUser.username,
+          rt: currentUser.rt,
+          rw: currentUser.rw,
+          lingkungan: currentUser.lingkungan,
+          signatoryId: resolvedSig,
+        }),
+        rt: currentUser.rt,
+        rw: currentUser.rw,
+        signatoryId: resolvedSig,
+        active: true,
+        byLetterCode: {},
+        statusTotals: createEmptyServiceCounts(),
+        totalSurat: 0,
+        apps: [],
+      });
+    }
+
+    const touchedIds = new Set<string>();
+    const countedAppIdsPerRow = new Map<string, Set<string>>();
+
+    const addAppToRow = (row: AccountRecapRow, app: LetterApplication) => {
+      let seen = countedAppIdsPerRow.get(row.key);
+      if (!seen) {
+        seen = new Set<string>();
+        countedAppIdsPerRow.set(row.key, seen);
+      }
+      if (seen.has(app.id)) return;
+      seen.add(app.id);
+
+      const code = app.letterCode;
+      if (!row.byLetterCode[code]) {
+        row.byLetterCode[code] = createEmptyServiceCounts();
+      }
+      const bucket = classifyStatusForRole(row.role, app.status);
+      row.byLetterCode[code][bucket] += 1;
+      row.byLetterCode[code].total += 1;
+      row.statusTotals[bucket] += 1;
+      row.statusTotals.total += 1;
+      row.totalSurat += 1;
+      row.apps.push(app);
+
+      if (!isAdmin && row.key === seedAccounts[0]?.key) {
+        touchedIds.add(app.id);
+      }
+    };
+
+    const resolveFrontOfficeHistoryTarget = (
+      app: LetterApplication,
+      entry: LetterApplication['history'][number]
+    ): AccountRecapRow | null => {
+      if (normalizeStaffRole(entry.actorRole) !== 'FRONT_OFFICE' || entry.actorRole !== 'FRONT_OFFICE') {
+        return null;
+      }
+      const normName = normalizeActorKey(entry.actorName);
+      const mappedUid =
+        logActorUidLookup.exact.get(`${app.id}|${entry.action}|${entry.timestamp}`) ||
+        logActorUidLookup.byName.get(`${app.id}|${entry.action}|${normName}`);
+
+      if (mappedUid) {
+        const hit = byUid.get(mappedUid);
+        if (hit && hit.role === 'FRONT_OFFICE') return hit;
+        if (!isAdmin) return null;
+      }
+
+      const nameHit = byRoleName.get(`FRONT_OFFICE|${normName}`);
+      if (nameHit) return nameHit;
+
+      if (!isAdmin) return null;
+
+      if (normName) {
+        const fallbackKey = `hist:FRONT_OFFICE:${normName}`;
+        const existingFallback = byKey.get(fallbackKey);
+        if (existingFallback) return existingFallback;
+        const fallbackRow: AccountRecapRow = {
+          key: fallbackKey,
+          id: '',
+          username: entry.actorName || '-',
+          displayName: entry.actorName || '-',
+          role: 'FRONT_OFFICE',
+          scopeLabel: 'Layanan Loket',
+          active: true,
+          byLetterCode: {},
+          statusTotals: createEmptyServiceCounts(),
+          totalSurat: 0,
+          apps: [],
+        };
+        registerAccount(fallbackRow);
+        return fallbackRow;
+      }
+      return null;
+    };
+
+    for (const app of applications) {
+      if (filterCode !== 'ALL' && app.letterCode !== filterCode) continue;
+      if (isAdmin) {
+        if (filterRw !== 'ALL' && app.rw !== filterRw) continue;
+        if (filterLingk !== 'ALL' && app.lingkungan !== filterLingk) continue;
+      } else {
+        if (currentUser.role === 'SUPERVISOR' && !matchesSupervisorAssignment(app, currentUser)) continue;
+        if (currentUser.role === 'KETUA_RW' && app.rw !== currentUser.rw) continue;
+        if (
+          currentUser.role === 'KETUA_RT' &&
+          (app.rt !== currentUser.rt || app.rw !== currentUser.rw)
+        ) {
+          continue;
+        }
+      }
+
+      // Territorial / signatory accounts: count each distinct application in their scope created in selected period
+      if (isInSelectedPeriod(app.createdAt)) {
+        for (const row of seedAccounts) {
+          if (row.role === 'SUPERVISOR' && matchesSupervisorAssignment(app, row)) {
+            addAppToRow(row, app);
+          } else if (row.role === 'KETUA_RW' && row.rw && app.rw === row.rw) {
+            addAppToRow(row, app);
+          } else if (
+            row.role === 'KETUA_RT' &&
+            row.rw &&
+            row.rt &&
+            app.rw === row.rw &&
+            app.rt === row.rt
+          ) {
+            addAppToRow(row, app);
+          }
+        }
+      }
+
+      // Front Office accounts: count each distinct application handled/submitted by that exact FO account in selected period
+      if (app.source === 'FRONT_OFFICE' && isInSelectedPeriod(app.createdAt)) {
+        const foOwner = byUid.get(app.applicantUid);
+        if (foOwner && foOwner.role === 'FRONT_OFFICE') {
+          addAppToRow(foOwner, app);
+        }
+      }
+
+      for (const entry of app.history || []) {
+        if (!isInSelectedPeriod(entry.timestamp)) continue;
+        if (entry.actorRole !== 'FRONT_OFFICE') continue;
+        const target = resolveFrontOfficeHistoryTarget(app, entry);
+        if (target) addAppToRow(target, app);
+      }
+    }
+
+    seedAccounts.sort((a, b) => {
+      const roleDiff = roleSortOrder[a.role] - roleSortOrder[b.role];
+      if (roleDiff !== 0) return roleDiff;
+      return a.username.localeCompare(b.username, undefined, { numeric: true, sensitivity: 'base' });
+    });
+
+    return { accountRecapRows: seedAccounts, touchedAppIdsForCurrentUser: touchedIds };
+  }, [
+    applications,
+    currentUser,
+    filterCode,
+    filterLingk,
+    filterRw,
+    isAdmin,
+    logActorUidLookup,
+    period,
+    selectedDate,
+    selectedMonth,
+    selectedYear,
+    staffList,
+  ]);
+
+  const displayedAccountRecapRows = useMemo(() => {
+    if (!isAdmin) return accountRecapRows;
+    const q = recapSearch.trim().toLowerCase();
+    return accountRecapRows.filter((row) => {
+      if (recapRoleFilter !== 'ALL' && row.role !== recapRoleFilter) return false;
+      if (!q) return true;
+      return (
+        row.username.toLowerCase().includes(q) ||
+        row.displayName.toLowerCase().includes(q) ||
+        row.scopeLabel.toLowerCase().includes(q) ||
+        ROLE_LABELS[row.role].toLowerCase().includes(q)
+      );
+    });
+  }, [accountRecapRows, isAdmin, recapRoleFilter, recapSearch]);
+
   const filteredApps = useMemo(() => {
     return applications.filter((a) => {
-      const iso = a.createdAt || '';
-      if (period === 'HARIAN' && iso.slice(0, 10) !== selectedDate) return false;
-      if (period === 'BULANAN' && iso.slice(0, 7) !== selectedMonth) return false;
-      if (period === 'TAHUNAN' && iso.slice(0, 4) !== selectedYear) return false;
+      if (!isAdmin) {
+        if (currentUser.role === 'SUPERVISOR' && !matchesSupervisorAssignment(a, currentUser)) return false;
+        if (currentUser.role === 'KETUA_RW' && a.rw !== currentUser.rw) return false;
+        if (
+          currentUser.role === 'KETUA_RT' &&
+          (a.rt !== currentUser.rt || a.rw !== currentUser.rw)
+        ) {
+          return false;
+        }
+        if (currentUser.role === 'FRONT_OFFICE') {
+          if (filterCode !== 'ALL' && a.letterCode !== filterCode) return false;
+          return touchedAppIdsForCurrentUser.has(a.id);
+        }
+      }
+      if (!isInSelectedPeriod(a.createdAt)) return false;
       if (filterCode !== 'ALL' && a.letterCode !== filterCode) return false;
-      if (filterRw !== 'ALL' && a.rw !== filterRw) return false;
-      if (filterLingk !== 'ALL' && a.lingkungan !== filterLingk) return false;
+      if (isAdmin && filterRw !== 'ALL' && a.rw !== filterRw) return false;
+      if (isAdmin && filterLingk !== 'ALL' && a.lingkungan !== filterLingk) return false;
       return true;
     });
-  }, [applications, period, selectedDate, selectedMonth, selectedYear, filterCode, filterRw, filterLingk]);
+  }, [
+    applications,
+    currentUser,
+    filterCode,
+    filterLingk,
+    filterRw,
+    isAdmin,
+    period,
+    selectedDate,
+    selectedMonth,
+    selectedYear,
+    touchedAppIdsForCurrentUser,
+  ]);
+
+  const globalRecapKpis = useMemo(() => {
+    if (!isAdmin) return { total: 0, inProcess: 0, rejected: 0, readyOrDone: 0 };
+    const total = filteredApps.length;
+    const inProcess = filteredApps.filter(
+      (a) =>
+        a.status === 'SUBMITTED_TO_RT' ||
+        a.status === 'SUBMITTED_TO_RW' ||
+        a.status === 'SUBMITTED_TO_FO' ||
+        a.status === 'SUBMITTED_TO_SUPERVISOR'
+    ).length;
+    const rejected = filteredApps.filter((a) => a.status.startsWith('REJECTED')).length;
+    const readyOrDone = filteredApps.filter(
+      (a) => a.status === 'READY_TO_PRINT' || a.status === 'COMPLETED'
+    ).length;
+    return { total, inProcess, rejected, readyOrDone };
+  }, [filteredApps, isAdmin]);
+
+  const visibleLogAktivitas = useMemo(() => {
+    if (isAdmin) return logAktivitas;
+    if (currentUser.role === 'FRONT_OFFICE' || currentUser.role === 'SUPERVISOR') {
+      return logAktivitas.filter((entry) => entry.actorUid === currentUser.id);
+    }
+    return [];
+  }, [currentUser.id, currentUser.role, isAdmin, logAktivitas]);
 
   // Analytics datasets
   const byServiceData = useMemo(() => {
@@ -225,6 +699,103 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
+
+  const toggleExpandAccount = (key: string) => {
+    setExpandedAccountKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const activeOfficialReport = useMemo<{
+    identity: OfficialRekapIdentity;
+    rows: ReturnType<typeof buildOfficialRekapRows>;
+  }>(() => {
+    const periodLabel = formatPeriodBannerLabel(period, selectedDate, selectedMonth, selectedYear);
+    const fileTag = `${period}_${period === 'HARIAN' ? selectedDate : period === 'BULANAN' ? selectedMonth : selectedYear}`;
+
+    if (isAdmin && selectedOfficialAccountKey === '__GLOBAL__') {
+      return {
+        identity: {
+          fullName: currentUser.displayName || currentUser.username || 'Administrator',
+          jabatan: formatOfficialJabatan({
+            role: 'ADMIN',
+            username: currentUser.username,
+          }),
+          username: currentUser.username || 'admin',
+          role: 'ADMIN',
+          periodLabel,
+          fileTag,
+        },
+        rows: buildOfficialRekapRows(filteredApps),
+      };
+    }
+
+    const targetRow = isAdmin
+      ? accountRecapRows.find((r) => r.key === selectedOfficialAccountKey)
+      : accountRecapRows[0];
+
+    if (targetRow) {
+      return {
+        identity: {
+          fullName: targetRow.displayName || targetRow.username,
+          jabatan: formatOfficialJabatan({
+            role: targetRow.role,
+            username: targetRow.username,
+            rt: targetRow.rt,
+            rw: targetRow.rw,
+            signatoryId: targetRow.signatoryId,
+          }),
+          username: targetRow.username,
+          role: targetRow.role,
+          periodLabel,
+          fileTag,
+        },
+        rows: buildOfficialRekapRows(targetRow.apps),
+      };
+    }
+
+    return {
+      identity: {
+        fullName: currentUser.displayName || currentUser.username,
+        jabatan: formatOfficialJabatan(currentUser),
+        username: currentUser.username,
+        role: currentUser.role,
+        periodLabel,
+        fileTag,
+      },
+      rows: buildOfficialRekapRows(isAdmin ? filteredApps : []),
+    };
+  }, [
+    accountRecapRows,
+    currentUser,
+    filteredApps,
+    isAdmin,
+    period,
+    selectedDate,
+    selectedMonth,
+    selectedOfficialAccountKey,
+    selectedYear,
+  ]);
+
+  const handleDownloadAccountRecapExcel = async () => {
+    setExcelExportBusy(true);
+    try {
+      await exportOfficialRekapExcel(activeOfficialReport.identity, activeOfficialReport.rows);
+    } catch (err) {
+      console.error('Gagal mengekspor Excel resmi:', err);
+    } finally {
+      setExcelExportBusy(false);
+    }
+  };
+
+  const handleDownloadAccountRecapCsv = () => {
+    exportOfficialRekapCsv(activeOfficialReport.identity, activeOfficialReport.rows);
+  };
+
+  const handlePrintOfficialRekap = () => {
+    setIsPrintingRekap(true);
+    window.setTimeout(() => {
+      window.print();
+    }, 80);
   };
 
   const handleCreateStaff = async (e: React.FormEvent) => {
@@ -326,18 +897,115 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     }
   };
 
+  const trialArchiveData = useMemo<{
+    identity: OfficialRekapIdentity;
+    rows: ReturnType<typeof buildOfficialRekapRows>;
+    filteredCount: number;
+  }>(() => {
+    const filtered = applications.filter((a) => {
+      if (archivePeriod === 'SEMUA') return true;
+      const d = new Date(a.createdAt);
+      if (Number.isNaN(d.getTime())) return false;
+      const y = String(d.getFullYear());
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      if (archivePeriod === 'HARIAN') return `${y}-${m}-${day}` === archiveDate;
+      if (archivePeriod === 'BULANAN') return `${y}-${m}` === archiveMonth;
+      return y === archiveYear;
+    });
+
+    const periodLabel =
+      archivePeriod === 'SEMUA'
+        ? 'ARSIP SEMUA DATA UJI COBA'
+        : `ARSIP ${formatPeriodBannerLabel(archivePeriod, archiveDate, archiveMonth, archiveYear)}`;
+    const fileTag =
+      archivePeriod === 'SEMUA'
+        ? `ARSIP_UJI_COBA_SEMUA_${new Date().toISOString().slice(0, 10)}`
+        : `ARSIP_UJI_COBA_${archivePeriod}_${
+            archivePeriod === 'HARIAN'
+              ? archiveDate
+              : archivePeriod === 'BULANAN'
+              ? archiveMonth
+              : archiveYear
+          }`;
+
+    return {
+      identity: {
+        fullName: currentUser.displayName || currentUser.username || 'Administrator',
+        jabatan: formatOfficialJabatan({
+          role: 'ADMIN',
+          username: currentUser.username,
+        }),
+        username: currentUser.username || 'admin',
+        role: 'ADMIN',
+        periodLabel,
+        fileTag,
+      },
+      rows: buildOfficialRekapRows(filtered),
+      filteredCount: filtered.length,
+    };
+  }, [applications, archiveDate, archiveMonth, archivePeriod, archiveYear, currentUser]);
+
+  const handleExportTrialArchiveExcel = async () => {
+    if (!isAdmin) return;
+    setArchiveExportBusy(true);
+    setArchiveNotice(null);
+    try {
+      await exportOfficialRekapExcel(trialArchiveData.identity, trialArchiveData.rows);
+      setArchiveNotice({
+        type: 'ok',
+        text: `Arsip Rekap Uji Coba (.xlsx, 3 sheet) berhasil diekspor (${trialArchiveData.filteredCount} permohonan · ${trialArchiveData.identity.periodLabel}).`,
+      });
+    } catch (err) {
+      setArchiveNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal mengekspor arsip Excel.',
+      });
+    } finally {
+      setArchiveExportBusy(false);
+    }
+  };
+
+  const handleExportTrialArchiveCsv = () => {
+    if (!isAdmin) return;
+    setArchiveNotice(null);
+    try {
+      exportOfficialRekapCsv(trialArchiveData.identity, trialArchiveData.rows);
+      setArchiveNotice({
+        type: 'ok',
+        text: `Arsip Rekap Uji Coba (.csv) berhasil diekspor (${trialArchiveData.filteredCount} permohonan · ${trialArchiveData.identity.periodLabel}).`,
+      });
+    } catch (err) {
+      setArchiveNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal mengekspor arsip CSV.',
+      });
+    }
+  };
+
   const handleConfirmResetTrial = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onResetTrial || resetTrialConfirmText.trim().toUpperCase() !== 'RESET') return;
+    if (
+      !onResetTrial ||
+      !resetConfirmCheckMain ||
+      resetTrialConfirmText.trim().toUpperCase() !== 'RESET'
+    ) {
+      return;
+    }
+    const willDeleteLogs = resetConfirmCheckLogs;
     setResetTrialBusy(true);
     setStaffNotice(null);
     try {
-      await onResetTrial();
+      await onResetTrial({ deleteLogs: willDeleteLogs });
       setResetTrialOpen(false);
       setResetTrialConfirmText('');
+      setResetConfirmCheckMain(false);
+      setResetConfirmCheckLogs(false);
       setStaffNotice({
         type: 'ok',
-        text: 'Data uji coba (permohonan, rekap, log_aktivitas, dan penghitung tiket) berhasil direset. Seluruh akun permanen petugas tetap aman.',
+        text: willDeleteLogs
+          ? 'Data uji coba (permohonan, rekap, counters, dan log_aktivitas) berhasil direset. Koleksi permanen (petugas, admins, supervisors, users) tetap aman.'
+          : 'Data uji coba (permohonan, rekap, dan counters) berhasil direset. Riwayat log_aktivitas serta koleksi permanen (petugas, admins, supervisors, users) tetap aman.',
       });
     } catch (err) {
       setStaffNotice({
@@ -349,7 +1017,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     }
   };
 
-  if (mode === 'GRAFIK') {
+  if (mode === 'GRAFIK' && isAdmin) {
     return (
       <div className="space-y-6">
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
@@ -920,61 +1588,248 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
           </div>
         </section>
 
-        {/* Safe Trial Data Reset Section */}
-        <section className="bg-white border border-amber-200 rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
-          <div className="max-w-2xl">
-            <div className="flex items-center gap-2 text-slate-900 font-bold text-base">
-              <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0" />
-              <span>Periode Uji Coba s.d. {TRIAL_END_LABEL} &amp; Reset Data Transaksi</span>
+        {/* Arsip Rekap Uji Coba & Safe Trial Data Reset Section */}
+        <section className="bg-white border border-amber-200 rounded-xl p-6 space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="max-w-2xl">
+              <div className="flex items-center gap-2 text-slate-900 font-bold text-base">
+                <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0" />
+                <span>Arsip Rekap Uji Coba &amp; Reset Data Transaksi (s.d. {TRIAL_END_LABEL})</span>
+              </div>
+              <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                Ekspor arsip rekap uji coba terlebih dahulu untuk periode yang dipilih sebelum melakukan reset. Proses reset <strong>HANYA</strong> menyasar koleksi transaksi (<span className="font-mono">permohonan</span>, <span className="font-mono">rekap</span>, <span className="font-mono">counters</span>, serta <span className="font-mono">log_aktivitas</span> dengan konfirmasi ganda) dan <strong>TIDAK pernah menyentuh</strong> koleksi permanen (<span className="font-mono">petugas</span>, <span className="font-mono">admins</span>, <span className="font-mono">supervisors</span>, <span className="font-mono">users</span>).
+              </p>
             </div>
-            <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
-              Tombol ini <strong>HANYA</strong> menghapus koleksi transaksi (<span className="font-mono">permohonan</span>, <span className="font-mono">rekap</span>, <span className="font-mono">log_aktivitas</span>) dan mengembalikan nomor urut tiket ke 001. Koleksi permanen (<span className="font-mono">petugas</span>, Admin, Ketua RT, Ketua RW, Front Office, dan Supervisor) <strong>tetap aman dan tidak terhapus</strong>.
-            </p>
+            {onResetTrial && (
+              <button
+                type="button"
+                onClick={() => {
+                  setResetTrialConfirmText('');
+                  setResetConfirmCheckMain(false);
+                  setResetConfirmCheckLogs(false);
+                  setResetTrialOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-700 rounded-lg hover:bg-red-800 whitespace-nowrap"
+              >
+                <AlertTriangle className="w-4 h-4" />
+                Reset Data Uji Coba
+              </button>
+            )}
           </div>
-          {onResetTrial && (
-            <button
-              type="button"
-              onClick={() => {
-                setResetTrialConfirmText('');
-                setResetTrialOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-700 rounded-lg hover:bg-red-800 whitespace-nowrap"
+
+          <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3 sm:gap-4">
+            <div className="flex flex-wrap items-end gap-3 w-full lg:w-auto">
+              <div className="w-full sm:w-auto">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Periode Arsip Uji Coba
+                </label>
+                <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+                  {(['SEMUA', 'HARIAN', 'BULANAN', 'TAHUNAN'] as const).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setArchivePeriod(p)}
+                      className={`px-2.5 py-1.5 sm:py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                        archivePeriod === p
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {p === 'SEMUA'
+                        ? 'Semua Data'
+                        : p === 'HARIAN'
+                        ? 'Harian'
+                        : p === 'BULANAN'
+                        ? 'Bulanan'
+                        : 'Tahunan'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {archivePeriod === 'HARIAN' && (
+                <div className="w-full sm:w-auto">
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Tanggal
+                  </label>
+                  <input
+                    type="date"
+                    value={archiveDate}
+                    onChange={(e) => setArchiveDate(e.target.value)}
+                    className="w-full sm:w-auto px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg font-mono bg-white"
+                  />
+                </div>
+              )}
+              {archivePeriod === 'BULANAN' && (
+                <div className="w-full sm:w-auto">
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Bulan
+                  </label>
+                  <input
+                    type="month"
+                    value={archiveMonth}
+                    onChange={(e) => setArchiveMonth(e.target.value)}
+                    className="w-full sm:w-auto px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg font-mono bg-white"
+                  />
+                </div>
+              )}
+              {archivePeriod === 'TAHUNAN' && (
+                <div className="w-full sm:w-auto">
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Tahun
+                  </label>
+                  <input
+                    type="number"
+                    min={2020}
+                    max={2035}
+                    value={archiveYear}
+                    onChange={(e) => setArchiveYear(e.target.value)}
+                    className="w-full sm:w-24 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg font-mono bg-white"
+                  />
+                </div>
+              )}
+
+              <div className="pb-0.5 sm:pb-1.5 text-xs text-slate-600">
+                Jumlah data periode ini:{' '}
+                <strong className="font-mono text-slate-900">
+                  {trialArchiveData.filteredCount}
+                </strong>{' '}
+                permohonan
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
+              <button
+                type="button"
+                onClick={handleExportTrialArchiveCsv}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Ekspor Arsip CSV (;)
+              </button>
+              <button
+                type="button"
+                disabled={archiveExportBusy}
+                onClick={handleExportTrialArchiveExcel}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {archiveExportBusy ? 'Menyiapkan Excel...' : 'Ekspor Arsip Excel (.xlsx)'}
+              </button>
+            </div>
+          </div>
+
+          {archiveNotice && (
+            <div
+              className={`px-3.5 py-2.5 rounded-lg text-xs border ${
+                archiveNotice.type === 'ok'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-red-50 border-red-200 text-red-800'
+              }`}
             >
-              <AlertTriangle className="w-4 h-4" />
-              Reset Data Uji Coba
-            </button>
+              {archiveNotice.text}
+            </div>
           )}
         </section>
 
         {resetTrialOpen && (
           <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-            <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl p-6">
+            <div className="w-full max-w-lg bg-white border border-slate-200 rounded-xl p-6 max-h-[92vh] overflow-y-auto">
               <div className="flex items-start justify-between gap-4 mb-3">
                 <div className="flex items-center gap-2 text-red-700">
                   <AlertTriangle className="w-5 h-5 shrink-0" />
                   <h3 className="text-base font-bold text-slate-900">
-                    Konfirmasi Reset Data Uji Coba
+                    Konfirmasi Ganda Reset Data Uji Coba
                   </h3>
                 </div>
                 <button
                   type="button"
+                  disabled={resetTrialBusy}
                   onClick={() => setResetTrialOpen(false)}
                   className="p-1 text-slate-400 hover:text-slate-700"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
-              <p className="text-xs text-slate-600 leading-relaxed mb-4">
-                Tindakan ini akan menghapus permanen seluruh dokumen pada koleksi transaksi:{' '}
-                <strong className="font-mono text-slate-900">permohonan</strong>,{' '}
-                <strong className="font-mono text-slate-900">rekap</strong>, dan{' '}
-                <strong className="font-mono text-slate-900">log_aktivitas</strong>. Akun permanen di koleksi{' '}
-                <strong className="font-mono text-emerald-700">petugas</strong> tidak akan tersentuh.
+
+              <p className="text-xs text-slate-600 leading-relaxed mb-3">
+                Pastikan Anda sudah mengunduh <strong>Arsip Rekap Uji Coba</strong> sebelum melanjutkan. Tindakan ini hanya menyasar koleksi transaksi:
               </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-4 text-[11px]">
+                <div className="border border-red-200 bg-red-50/60 rounded-lg p-3">
+                  <div className="font-bold text-red-800 mb-1">Koleksi Transaksi (Direset)</div>
+                  <div className="font-mono text-red-900 space-y-0.5">
+                    <div>• permohonan</div>
+                    <div>• rekap</div>
+                    <div>• counters/permohonan → 001</div>
+                    <div>• log_aktivitas (opsional, centang di bawah)</div>
+                  </div>
+                </div>
+                <div className="border border-emerald-200 bg-emerald-50/60 rounded-lg p-3">
+                  <div className="font-bold text-emerald-800 mb-1">Koleksi Permanen (Aman)</div>
+                  <div className="font-mono text-emerald-900 space-y-0.5">
+                    <div>• petugas</div>
+                    <div>• admins</div>
+                    <div>• supervisors</div>
+                    <div>• users</div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 mb-4 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] text-slate-600">
+                  Belum ekspor arsip ({trialArchiveData.filteredCount} permohonan)?
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={resetTrialBusy}
+                    onClick={handleExportTrialArchiveCsv}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded hover:bg-slate-100"
+                  >
+                    <Download className="w-3 h-3" />
+                    Arsip CSV
+                  </button>
+                  <button
+                    type="button"
+                    disabled={resetTrialBusy || archiveExportBusy}
+                    onClick={handleExportTrialArchiveExcel}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-emerald-700 rounded hover:bg-emerald-800 disabled:opacity-60"
+                  >
+                    <Download className="w-3 h-3" />
+                    Arsip Excel
+                  </button>
+                </div>
+              </div>
+
               <form onSubmit={handleConfirmResetTrial} className="space-y-3">
+                <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={resetConfirmCheckMain}
+                    onChange={(e) => setResetConfirmCheckMain(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-red-700"
+                  />
+                  <span>
+                    <strong>Konfirmasi 1 (wajib):</strong> Saya sudah mengekspor Arsip Rekap Uji Coba dan memahami koleksi <span className="font-mono">permohonan</span>, <span className="font-mono">rekap</span>, serta <span className="font-mono">counters</span> akan direset permanen.
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer select-none bg-amber-50/70 border border-amber-200 rounded-lg p-2.5">
+                  <input
+                    type="checkbox"
+                    checked={resetConfirmCheckLogs}
+                    onChange={(e) => setResetConfirmCheckLogs(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-amber-700"
+                  />
+                  <span>
+                    <strong>Konfirmasi 2 (khusus log):</strong> Hapus juga seluruh riwayat pada koleksi <span className="font-mono">log_aktivitas</span>. Jika tidak dicentang, riwayat <span className="font-mono">log_aktivitas</span> tetap disimpan.
+                  </span>
+                </label>
+
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Ketik <span className="font-mono text-red-700">RESET</span> untuk melanjutkan
+                    Ketik <span className="font-mono text-red-700">RESET</span> untuk mengonfirmasi akhir
                   </label>
                   <input
                     type="text"
@@ -997,7 +1852,9 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   <button
                     type="submit"
                     disabled={
-                      resetTrialBusy || resetTrialConfirmText.trim().toUpperCase() !== 'RESET'
+                      resetTrialBusy ||
+                      !resetConfirmCheckMain ||
+                      resetTrialConfirmText.trim().toUpperCase() !== 'RESET'
                     }
                     className="px-4 py-2 text-xs font-semibold text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-50"
                   >
@@ -1015,17 +1872,17 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   // Default: REKAP database view
   return (
     <div className="space-y-4">
-      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-wrap items-end gap-3">
-          <div>
+      <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-5 flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3 sm:gap-4">
+        <div className="flex flex-wrap items-end gap-2.5 sm:gap-3 w-full lg:w-auto">
+          <div className="w-full sm:w-auto">
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">Periode Rekap</label>
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+            <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
               {(['HARIAN', 'BULANAN', 'TAHUNAN'] as const).map((p) => (
                 <button
                   key={p}
                   type="button"
                   onClick={() => setPeriod(p)}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                     period === p
                       ? 'bg-white text-slate-900 shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
@@ -1038,29 +1895,29 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
           </div>
 
           {period === 'HARIAN' && (
-            <div>
+            <div className="w-full sm:w-auto">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">Tanggal</label>
               <input
                 type="date"
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
-                className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg font-mono"
+                className="w-full sm:w-auto px-3 py-1.5 text-xs border border-slate-300 rounded-lg font-mono"
               />
             </div>
           )}
           {period === 'BULANAN' && (
-            <div>
+            <div className="w-full sm:w-auto">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">Bulan</label>
               <input
                 type="month"
                 value={selectedMonth}
                 onChange={(e) => setSelectedMonth(e.target.value)}
-                className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg font-mono"
+                className="w-full sm:w-auto px-3 py-1.5 text-xs border border-slate-300 rounded-lg font-mono"
               />
             </div>
           )}
           {period === 'TAHUNAN' && (
-            <div>
+            <div className="w-full sm:w-auto">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">Tahun</label>
               <input
                 type="number"
@@ -1068,17 +1925,17 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 max={2035}
                 value={selectedYear}
                 onChange={(e) => setSelectedYear(e.target.value)}
-                className="w-24 px-3 py-1.5 text-xs border border-slate-300 rounded-lg font-mono"
+                className="w-full sm:w-24 px-3 py-1.5 text-xs border border-slate-300 rounded-lg font-mono"
               />
             </div>
           )}
 
-          <div>
+          <div className="w-full sm:w-auto">
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">Jenis Surat</label>
             <select
               value={filterCode}
               onChange={(e) => setFilterCode(e.target.value)}
-              className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+              className="w-full sm:w-auto px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
             >
               <option value="ALL">Semua Surat</option>
               {LETTER_DEFINITIONS.map((d) => (
@@ -1087,76 +1944,457 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
             </select>
           </div>
 
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Lingkungan</label>
-            <select
-              value={filterLingk}
-              onChange={(e) => {
-                const nextLingk = e.target.value;
-                setFilterLingk(nextLingk);
-                if (
-                  nextLingk !== 'ALL' &&
-                  filterRw !== 'ALL' &&
-                  !getRwOptionsForLingkungan(nextLingk).includes(filterRw)
-                ) {
-                  setFilterRw('ALL');
-                }
-              }}
-              className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-            >
-              <option value="ALL">Semua</option>
-              {LINGKUNGAN_OPTIONS.map((l) => (
-                <option key={l} value={l}>{l}</option>
-              ))}
-            </select>
-          </div>
+          {isAdmin && (
+            <div className="grid grid-cols-2 sm:flex sm:items-end gap-2 w-full sm:w-auto">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Lingkungan</label>
+                <select
+                  value={filterLingk}
+                  onChange={(e) => {
+                    const nextLingk = e.target.value;
+                    setFilterLingk(nextLingk);
+                    if (
+                      nextLingk !== 'ALL' &&
+                      filterRw !== 'ALL' &&
+                      !getRwOptionsForLingkungan(nextLingk).includes(filterRw)
+                    ) {
+                      setFilterRw('ALL');
+                    }
+                  }}
+                  className="w-full sm:w-auto px-2.5 sm:px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="ALL">Semua</option>
+                  {LINGKUNGAN_OPTIONS.map((l) => (
+                    <option key={l} value={l}>{l}</option>
+                  ))}
+                </select>
+              </div>
 
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">RW</label>
-            <select
-              value={filterRw}
-              onChange={(e) => {
-                const nextRw = e.target.value;
-                setFilterRw(nextRw);
-                if (nextRw !== 'ALL') {
-                  setFilterLingk(getLingkunganForRw(nextRw));
-                }
-              }}
-              className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-mono"
-            >
-              <option value="ALL">Semua</option>
-              {(filterLingk === 'ALL' ? RW_OPTIONS : getRwOptionsForLingkungan(filterLingk)).map((r) => (
-                <option key={r} value={r}>RW {r}</option>
-              ))}
-            </select>
-          </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">RW</label>
+                <select
+                  value={filterRw}
+                  onChange={(e) => {
+                    const nextRw = e.target.value;
+                    setFilterRw(nextRw);
+                    if (nextRw !== 'ALL') {
+                      setFilterLingk(getLingkunganForRw(nextRw));
+                    }
+                  }}
+                  className="w-full sm:w-auto px-2.5 sm:px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-mono"
+                >
+                  <option value="ALL">Semua</option>
+                  {(filterLingk === 'ALL' ? RW_OPTIONS : getRwOptionsForLingkungan(filterLingk)).map((r) => (
+                    <option key={r} value={r}>RW {r}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
           <button
             type="button"
-            disabled={filteredApps.length === 0}
-            onClick={handleDownloadCsv}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50"
+            onClick={handlePrintOfficialRekap}
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-[#0F2942] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Printer className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">Cetak / Print</span>
+            <span className="sm:hidden">Cetak</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadAccountRecapCsv}
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" />
             CSV
           </button>
           <button
             type="button"
-            disabled={filteredApps.length === 0}
-            onClick={handleDownloadExcel}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50"
+            disabled={excelExportBusy}
+            onClick={handleDownloadAccountRecapExcel}
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
           >
-            <Download className="w-3.5 h-3.5" />
-            Unduh Excel (.xlsx)
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">{excelExportBusy ? 'Menyiapkan Excel...' : 'Unduh Excel (.xlsx)'}</span>
+            <span className="sm:hidden">{excelExportBusy ? 'Proses...' : 'Excel'}</span>
           </button>
         </div>
       </div>
 
+      {/* Rekap Global Kelurahan — HANYA tampil untuk ADMIN */}
+      {isAdmin && (
+        <section className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-slate-900">Rekap Global Kelurahan</h3>
+            <span className="text-[11px] font-mono text-slate-500">
+              Agregat seluruh permohonan · Periode: {period}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              { label: 'Total Permohonan', value: globalRecapKpis.total, accent: 'text-slate-900' },
+              { label: 'Dalam Proses Verifikasi', value: globalRecapKpis.inProcess, accent: 'text-blue-700' },
+              { label: 'Perlu Perbaikan / Ditolak', value: globalRecapKpis.rejected, accent: 'text-red-700' },
+              { label: 'Siap Cetak / Selesai', value: globalRecapKpis.readyOrDone, accent: 'text-emerald-700' },
+            ].map((stat) => (
+              <div
+                key={stat.label}
+                className="bg-white border border-slate-200 rounded-xl px-5 py-4"
+              >
+                <p className="text-xs text-slate-500 font-medium">{stat.label}</p>
+                <p className={`text-2xl sm:text-3xl font-bold mt-1 tabular-nums ${stat.accent}`}>
+                  {stat.value}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Rekap Akun per Jenis Layanan — strictly scoped by role */}
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-3.5 sm:px-5 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold text-slate-900">Rekap Akun per Jenis Layanan</h3>
+            <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+              {isAdmin
+                ? 'Ringkasan jumlah surat per jenis layanan (F.07–F.38) untuk setiap akun Front Office, Supervisor, Ketua RW, dan Ketua RT.'
+                : `Menampilkan khusus rekap akun ${currentUser.displayName} (${currentUser.username}) berdasarkan jenis layanan.`}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            {isAdmin && (
+              <>
+                <select
+                  value={recapRoleFilter}
+                  onChange={(e) =>
+                    setRecapRoleFilter(
+                      e.target.value as 'ALL' | 'FRONT_OFFICE' | 'SUPERVISOR' | 'KETUA_RW' | 'KETUA_RT'
+                    )
+                  }
+                  className="flex-1 sm:flex-none px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="ALL">Semua Peran</option>
+                  <option value="FRONT_OFFICE">Front Office</option>
+                  <option value="SUPERVISOR">Supervisor</option>
+                  <option value="KETUA_RW">Ketua RW</option>
+                  <option value="KETUA_RT">Ketua RT</option>
+                </select>
+                <input
+                  type="text"
+                  value={recapSearch}
+                  onChange={(e) => setRecapSearch(e.target.value)}
+                  placeholder="Cari akun / nama / wilayah..."
+                  className="w-full sm:w-48 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg"
+                />
+              </>
+            )}
+            {isAdmin && (
+              <button
+                type="button"
+                disabled={filteredApps.length === 0}
+                onClick={handleDownloadExcel}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                title="Unduh database mentah seluruh permohonan"
+              >
+                <Download className="w-3 h-3" />
+                Database Mentah
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handlePrintOfficialRekap}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#0F2942] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+            >
+              <Printer className="w-3 h-3" />
+              Cetak
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadAccountRecapCsv}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+            >
+              <Download className="w-3 h-3" />
+              CSV
+            </button>
+            <button
+              type="button"
+              disabled={excelExportBusy}
+              onClick={handleDownloadAccountRecapExcel}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
+            >
+              <Download className="w-3 h-3" />
+              Excel (.xlsx)
+            </button>
+          </div>
+        </div>
+        <div className="p-3 sm:p-4 bg-slate-50/70 border-b border-slate-200 space-y-3">
+          {isAdmin && (
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
+                <label className="text-xs font-semibold text-slate-700 whitespace-nowrap">
+                  Akun Laporan Resmi:
+                </label>
+                <select
+                  value={selectedOfficialAccountKey}
+                  onChange={(e) => setSelectedOfficialAccountKey(e.target.value)}
+                  className="w-full sm:w-auto sm:max-w-xs px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="__GLOBAL__">
+                    Global Kelurahan ({currentUser.displayName} — Administrator)
+                  </option>
+                  {accountRecapRows.map((row) => (
+                    <option key={row.key} value={row.key}>
+                      {row.displayName} — {formatOfficialJabatan(row)} ({row.totalSurat})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <span className="text-[11px] text-slate-500">
+                Excel memuat 3 sheet: Rekap Jenis Layanan, Ringkasan Jenis (SUMIF + %), &amp; Panduan Jabatan.
+              </span>
+            </div>
+          )}
+          <OfficialRekapPrintSheet
+            identity={activeOfficialReport.identity}
+            rows={activeOfficialReport.rows}
+            onRowClick={(appId) => {
+              const found = applications.find((a) => a.id === appId);
+              if (found) onSelectApp(found);
+            }}
+          />
+        </div>
+        <div className="sm:hidden px-3.5 py-2 border-b border-slate-100 bg-slate-50/80 text-[11px] text-slate-500">
+          Geser tabel ke samping untuk melihat seluruh kolom &rarr;
+        </div>
+        <div className="overflow-x-auto max-h-[540px] overflow-y-auto">
+          <table className="w-full min-w-[680px] text-xs text-left">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0 z-10">
+              <tr>
+                <th className="px-4 py-3 font-semibold min-w-[180px]">Nama / Akun</th>
+                <th className="px-4 py-3 font-semibold min-w-[170px]">Peran & Wilayah</th>
+                <th className="px-4 py-3 font-semibold">Rincian Jenis Layanan</th>
+                <th className="px-4 py-3 font-semibold text-right whitespace-nowrap w-28">
+                  Total Surat
+                </th>
+                <th className="px-4 py-3 font-semibold text-right whitespace-nowrap w-48">
+                  Detail
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {displayedAccountRecapRows.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                    Tidak ada akun yang cocok dengan filter pencarian.
+                  </td>
+                </tr>
+              ) : (
+                displayedAccountRecapRows.map((row) => {
+                  const activeServices = LETTER_DEFINITIONS.filter(
+                    (def) => (row.byLetterCode[def.code]?.total || 0) > 0
+                  );
+                  const isExpanded = Boolean(expandedAccountKeys[row.key]);
+                  return (
+                    <React.Fragment key={row.key}>
+                      <tr
+                        onClick={() => toggleExpandAccount(row.key)}
+                        className="hover:bg-slate-50 cursor-pointer transition-colors"
+                      >
+                        <td className="px-4 py-3 align-top">
+                          <div className="font-semibold text-slate-900">{row.displayName}</div>
+                          <div className="font-mono text-[11px] text-slate-500">{row.username}</div>
+                        </td>
+                        <td className="px-4 py-3 align-top">
+                          <div className="font-medium text-slate-800 whitespace-nowrap">
+                            {ROLE_LABELS[row.role]}
+                          </div>
+                          <div className="text-[11px] text-slate-500 whitespace-nowrap">
+                            {row.scopeLabel}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 align-top">
+                          {activeServices.length === 0 ? (
+                            <span className="text-slate-400">Belum ada surat pada periode ini</span>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5">
+                              {activeServices.map((def) => {
+                                const cnt = row.byLetterCode[def.code]?.total || 0;
+                                return (
+                                  <span
+                                    key={def.code}
+                                    title={`${def.code} - ${def.shortName}: ${cnt} surat`}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] text-slate-700"
+                                  >
+                                    <span className="font-mono font-semibold text-slate-900">
+                                      {def.code}:
+                                    </span>
+                                    <span className="font-mono font-bold text-[#0F2942] tabular-nums">
+                                      {cnt}
+                                    </span>
+                                    <span className="text-slate-500 hidden sm:inline">
+                                      ({def.shortName})
+                                    </span>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 align-top text-right font-mono text-sm font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                          {row.totalSurat}
+                        </td>
+                        <td className="px-4 py-3 align-top text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedOfficialAccountKey(row.key);
+                                }}
+                                className={`px-2 py-1 text-[11px] font-semibold rounded-md border transition-colors ${
+                                  selectedOfficialAccountKey === row.key
+                                    ? 'bg-[#0F2942] text-white border-[#0F2942]'
+                                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                                }`}
+                              >
+                                {selectedOfficialAccountKey === row.key ? 'Aktif' : 'Laporan'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleExpandAccount(row.key);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#0F2942] bg-white border border-slate-300 rounded-md hover:bg-slate-100"
+                            >
+                              {isExpanded ? (
+                                <>
+                                  Tutup
+                                  <ChevronUp className="w-3.5 h-3.5" />
+                                </>
+                              ) : (
+                                <>
+                                  Lihat Detail
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                      {isExpanded && (
+                        <tr className="bg-slate-50/80">
+                          <td colSpan={5} className="px-5 py-4">
+                            {activeServices.length === 0 ? (
+                              <div className="text-xs text-slate-500 py-2">
+                                Belum ada surat dalam cakupan akun ini pada periode yang dipilih.
+                              </div>
+                            ) : (
+                              <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+                                <div className="px-4 py-2 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                                  <span className="font-semibold text-slate-800">
+                                    Rincian Status per Jenis Layanan — {row.displayName}
+                                  </span>
+                                  <span className="font-mono">Periode: {period}</span>
+                                </div>
+                                <div className="overflow-x-auto">
+                                  <table className="w-full text-xs text-left">
+                                    <thead className="border-b border-slate-200 text-slate-600 bg-white">
+                                      <tr>
+                                        <th className="px-4 py-2 font-semibold">Jenis Layanan</th>
+                                        <th className="px-4 py-2 font-semibold text-right">
+                                          Belum Diproses
+                                        </th>
+                                        <th className="px-4 py-2 font-semibold text-right">
+                                          Disetujui
+                                        </th>
+                                        <th className="px-4 py-2 font-semibold text-right">
+                                          Dikembalikan
+                                        </th>
+                                        <th className="px-4 py-2 font-semibold text-right">
+                                          Selesai
+                                        </th>
+                                        <th className="px-4 py-2 font-semibold text-right">
+                                          Total
+                                        </th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                      {activeServices.map((def) => {
+                                        const st = row.byLetterCode[def.code];
+                                        return (
+                                          <tr key={def.code}>
+                                            <td className="px-4 py-2 text-slate-800">
+                                              <span className="font-mono font-semibold text-slate-900 mr-1.5">
+                                                {def.code}
+                                              </span>
+                                              {def.shortName}
+                                            </td>
+                                            <td className="px-4 py-2 text-right font-mono tabular-nums text-amber-700">
+                                              {st.belumDiproses}
+                                            </td>
+                                            <td className="px-4 py-2 text-right font-mono tabular-nums text-blue-700">
+                                              {st.disetujui}
+                                            </td>
+                                            <td className="px-4 py-2 text-right font-mono tabular-nums text-red-700">
+                                              {st.dikembalikan}
+                                            </td>
+                                            <td className="px-4 py-2 text-right font-mono tabular-nums text-emerald-700">
+                                              {st.selesai}
+                                            </td>
+                                            <td className="px-4 py-2 text-right font-mono tabular-nums font-bold text-slate-900">
+                                              {st.total}
+                                            </td>
+                                          </tr>
+                                        );
+                                      })}
+                                    </tbody>
+                                    <tfoot className="border-t border-slate-200 bg-slate-50 font-semibold">
+                                      <tr>
+                                        <td className="px-4 py-2 text-slate-800">Total Akun</td>
+                                        <td className="px-4 py-2 text-right font-mono tabular-nums text-amber-800">
+                                          {row.statusTotals.belumDiproses}
+                                        </td>
+                                        <td className="px-4 py-2 text-right font-mono tabular-nums text-blue-800">
+                                          {row.statusTotals.disetujui}
+                                        </td>
+                                        <td className="px-4 py-2 text-right font-mono tabular-nums text-red-800">
+                                          {row.statusTotals.dikembalikan}
+                                        </td>
+                                        <td className="px-4 py-2 text-right font-mono tabular-nums text-emerald-800">
+                                          {row.statusTotals.selesai}
+                                        </td>
+                                        <td className="px-4 py-2 text-right font-mono tabular-nums font-bold text-slate-900">
+                                          {row.totalSurat}
+                                        </td>
+                                      </tr>
+                                    </tfoot>
+                                  </table>
+                                </div>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-3 border-b border-slate-200 text-xs text-slate-600 flex justify-between">
           <span>
+            {isAdmin ? 'Daftar Permohonan · ' : 'Berkas dalam Cakupan Akun Saya · '}
             Menampilkan <strong className="text-slate-900 tabular-nums">{filteredApps.length}</strong> berkas
           </span>
           <span className="font-mono text-slate-500">Periode: {period}</span>
@@ -1219,70 +2457,90 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
         </div>
       </div>
 
-      {/* Activity Log Table from Firestore `log_aktivitas` */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <History className="w-4 h-4 text-slate-600" />
-            <h3 className="text-sm font-bold text-slate-900">
-              Log Aktivitas Terbaru (<span className="font-mono text-xs">log_aktivitas</span>)
-            </h3>
+      {/* Activity Log Table: ADMIN sees global logs; FO & SPV see ONLY their own logs; RT/RW hidden */}
+      {(isAdmin || currentUser.role === 'FRONT_OFFICE' || currentUser.role === 'SUPERVISOR') && (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <History className="w-4 h-4 text-slate-600" />
+              <h3 className="text-sm font-bold text-slate-900">
+                {isAdmin ? (
+                  <>
+                    Log Aktivitas Terbaru (<span className="font-mono text-xs">log_aktivitas</span>)
+                  </>
+                ) : (
+                  'Log Aktivitas Akun Saya'
+                )}
+              </h3>
+            </div>
+            {onRefreshLogs && (
+              <button
+                type="button"
+                onClick={onRefreshLogs}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
+              >
+                <RefreshCw className="w-3 h-3" />
+                Muat Ulang
+              </button>
+            )}
           </div>
-          {onRefreshLogs && (
-            <button
-              type="button"
-              onClick={onRefreshLogs}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
-            >
-              <RefreshCw className="w-3 h-3" />
-              Muat Ulang
-            </button>
-          )}
-        </div>
-        <div className="overflow-x-auto max-h-80 overflow-y-auto">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
-              <tr>
-                <th className="px-4 py-2.5 font-semibold">Waktu</th>
-                <th className="px-4 py-2.5 font-semibold">Pelaku</th>
-                <th className="px-4 py-2.5 font-semibold">Aksi</th>
-                <th className="px-4 py-2.5 font-semibold">Tiket / Kode</th>
-                <th className="px-4 py-2.5 font-semibold">Catatan</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {logAktivitas.length === 0 ? (
+          <div className="overflow-x-auto max-h-80 overflow-y-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
-                    Belum ada catatan aktivitas di Firestore.
-                  </td>
+                  <th className="px-4 py-2.5 font-semibold">Waktu</th>
+                  <th className="px-4 py-2.5 font-semibold">Pelaku</th>
+                  <th className="px-4 py-2.5 font-semibold">Aksi</th>
+                  <th className="px-4 py-2.5 font-semibold">Tiket / Kode</th>
+                  <th className="px-4 py-2.5 font-semibold">Catatan</th>
                 </tr>
-              ) : (
-                logAktivitas.map((entry) => (
-                  <tr key={entry.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-2.5 font-mono tabular-nums text-slate-500 whitespace-nowrap">
-                      {formatDateTimeId(entry.timestampIso)}
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {visibleLogAktivitas.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                      Belum ada catatan aktivitas untuk ditampilkan.
                     </td>
-                    <td className="px-4 py-2.5 text-slate-800 whitespace-nowrap">
-                      <span className="font-semibold">{entry.actorName}</span>{' '}
-                      <span className="text-slate-500">({ROLE_LABELS[entry.actorRole]})</span>
-                    </td>
-                    <td className="px-4 py-2.5 font-mono text-slate-700 whitespace-nowrap">
-                      {entry.action}
-                      {entry.isBypass ? ' (BYPASS)' : ''}
-                    </td>
-                    <td className="px-4 py-2.5 font-mono text-slate-600 whitespace-nowrap">
-                      {entry.ticketNumber || '-'}
-                      {entry.letterCode ? ` · ${entry.letterCode}` : ''}
-                    </td>
-                    <td className="px-4 py-2.5 text-slate-600">{entry.note || '-'}</td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : (
+                  visibleLogAktivitas.map((entry) => (
+                    <tr key={entry.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-2.5 font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                        {formatDateTimeId(entry.timestampIso)}
+                      </td>
+                      <td className="px-4 py-2.5 text-slate-800 whitespace-nowrap">
+                        <span className="font-semibold">{entry.actorName}</span>{' '}
+                        <span className="text-slate-500">({ROLE_LABELS[entry.actorRole]})</span>
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-slate-700 whitespace-nowrap">
+                        {entry.action}
+                        {entry.isBypass ? ' (BYPASS)' : ''}
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-slate-600 whitespace-nowrap">
+                        {entry.ticketNumber || '-'}
+                        {entry.letterCode ? ` · ${entry.letterCode}` : ''}
+                      </td>
+                      <td className="px-4 py-2.5 text-slate-600">{entry.note || '-'}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
+      {isPrintingRekap &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="print-only">
+            <OfficialRekapPrintSheet
+              identity={activeOfficialReport.identity}
+              rows={activeOfficialReport.rows}
+              isPrintPortal
+            />
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

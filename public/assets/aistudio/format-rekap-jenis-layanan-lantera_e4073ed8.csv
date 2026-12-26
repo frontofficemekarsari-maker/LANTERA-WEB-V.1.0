@@ -1,0 +1,23 @@
+REKAP JENIS LAYANAN;;;;;;
+KELURAHAN MEKARSARI KECAMATAN BANJAR KOTA BANJAR;;;;;;
+BULANAN - DESEMBER 2026  (Contoh: HARIAN / BULANAN / TAHUNAN);;;;;;
+;;;;;;
+NAMA LENGKAP;:;TATANG SONJAYA (Contoh: Tatang Sonjaya);;;;
+JABATAN;:;Front Office 1  (Khusus SPV 1-5: nama jabatan saja, mis. Sekretaris Kelurahan);;;;
+;;;;;;
+NO;TANGGAL;KODE LAYANAN;JENIS LAYANAN;NAMA PEMOHON;WILAYAH;JUMLAH
+1;25/12/2026;F.24;Surat Keterangan Usaha;RYAN ANGGARA;Lingkungan Cimenyan I RT 001 / RW 001;1
+2;25/12/2026;F.23;Surat Keterangan Penghasilan;RYAN ANGGARA;Lingkungan Cimenyan I RT 001 / RW 001;1
+3;25/12/2026;F.38;Surat Keterangan Belum Bekerja;RYAN ANGGARA;Lingkungan Cimenyan I RT 001 / RW 001;1
+4;;;;;;
+5;;;;;;
+6;;;;;;
+7;;;;;;
+8;;;;;;
+9;;;;;;
+10;;;;;;
+11;;;;;;
+12;;;;;;
+TOTAL PELAYANAN;;;;;;3
+;;;;;;
+"Catatan: Kolom kosong di antara Tanggal & Kode Layanan dihapus agar rapi. Isi JUMLAH = 1 per permohonan; TOTAL PELAYANAN otomatis menjumlahkan.";;;;;;

@@ -84,7 +84,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["ADMIN", "FRONT_OFFICE", "SUPERVISOR", "KETUA_RT", "KETUA_RW"]
+          "enum": ["ADMIN", "FRONT_OFFICE", "SUPERVISOR", "RT", "RW", "KETUA_RT", "KETUA_RW"]
         },
         "email": {
           "type": "string",
@@ -419,7 +419,7 @@
         },
         "actorRole": {
           "type": "string",
-          "enum": ["WARGA", "KETUA_RT", "KETUA_RW", "FRONT_OFFICE", "SUPERVISOR", "ADMIN"]
+          "enum": ["WARGA", "RT", "RW", "KETUA_RT", "KETUA_RW", "FRONT_OFFICE", "SUPERVISOR", "ADMIN"]
         },
         "action": {
           "type": "string",

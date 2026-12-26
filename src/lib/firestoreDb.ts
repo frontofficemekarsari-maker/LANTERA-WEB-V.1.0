@@ -227,6 +227,9 @@ function docToPermohonan(data: Record<string, unknown>, docId: string): LetterAp
       VALID_SIGNATORIES.has(data.assignedSignatoryId as SignatoryId)
         ? (data.assignedSignatoryId as SignatoryId)
         : 'LURAH',
+    hasAssignedSignatory:
+      typeof data.assignedSignatoryId === 'string' &&
+      VALID_SIGNATORIES.has(data.assignedSignatoryId as SignatoryId),
     assignedSupervisorUsername:
       typeof data.assignedSupervisorUsername === 'string'
         ? data.assignedSupervisorUsername
@@ -544,7 +547,10 @@ async function nextTicketNumber(): Promise<{ sequenceNumber: string; ticketNumbe
 
 export async function createPermohonan(
   user: SessionUser,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  options?: {
+    pendingAttachments?: { meta: AttachmentMeta; blob?: Blob }[];
+  }
 ): Promise<LetterApplication> {
   if (!auth.currentUser) {
     throw new Error('Sesi login Firebase tidak aktif. Silakan masuk ulang.');
@@ -600,6 +606,8 @@ export async function createPermohonan(
   const formData = sanitizeFormDataMap(body.formData as Record<string, string> | undefined);
   const familyMembers = sanitizeFamilyMembers(body.familyMembers as FamilyMemberRow[] | undefined);
   const assignedSupervisorUsername = safeStr(body.assignedSupervisorUsername, 60);
+  const pendingEntries = options?.pendingAttachments || [];
+  const initialAttachments = sanitizeAttachments(pendingEntries.map((entry) => entry.meta));
 
   const firestoreDoc: Record<string, unknown> = {
     id,
@@ -620,7 +628,7 @@ export async function createPermohonan(
     declarationTimestamp: nowIso,
     formData,
     familyMembers,
-    attachments: [],
+    attachments: initialAttachments,
     history,
     createdAtIso: nowIso,
     updatedAtIso: nowIso,
@@ -641,6 +649,13 @@ export async function createPermohonan(
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 
+  // Cache local file blobs for immediate preview / merged PDF export
+  for (const entry of pendingEntries) {
+    if (entry.blob) {
+      cacheLocalAttachmentBlob(id, entry.meta.id, entry.blob);
+    }
+  }
+
   await Promise.allSettled([
     appendLogAktivitas({
       actor: user,
@@ -659,7 +674,11 @@ export async function createPermohonan(
 export async function resubmitPermohonan(
   user: SessionUser,
   id: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  options?: {
+    attachments?: AttachmentMeta[];
+    newAttachmentBlobs?: { id: string; blob: Blob }[];
+  }
 ): Promise<LetterApplication> {
   const existing = await getPermohonanById(id);
   if (!existing) throw new Error('Berkas tidak ditemukan.');
@@ -671,8 +690,19 @@ export async function resubmitPermohonan(
   }
 
   const nowIso = new Date().toISOString();
-  const nextStatus: ApplicationStatus =
-    existing.source === 'FRONT_OFFICE' ? 'SUBMITTED_TO_SUPERVISOR' : 'SUBMITTED_TO_RT';
+  const resubmitTargetMap: Partial<
+    Record<ApplicationStatus, { status: ApplicationStatus; label: string }>
+  > = {
+    REJECTED_BY_RT: { status: 'SUBMITTED_TO_RT', label: 'Ketua RT' },
+    REJECTED_BY_RW: { status: 'SUBMITTED_TO_RW', label: 'Ketua RW' },
+    REJECTED_BY_FO: { status: 'SUBMITTED_TO_FO', label: 'Front Office' },
+    REJECTED_BY_SUPERVISOR: { status: 'SUBMITTED_TO_SUPERVISOR', label: 'Supervisor' },
+  };
+  const targetInfo = resubmitTargetMap[existing.status];
+  if (!targetInfo) {
+    throw new Error('Hanya berkas yang ditolak yang dapat diajukan ulang.');
+  }
+  const nextStatus: ApplicationStatus = targetInfo.status;
   const nextFormData = sanitizeFormDataMap({
     ...existing.formData,
     ...((body.formData as Record<string, string>) || {}),
@@ -680,6 +710,7 @@ export async function resubmitPermohonan(
   const nextFamilyMembers = Array.isArray(body.familyMembers)
     ? sanitizeFamilyMembers(body.familyMembers as FamilyMemberRow[])
     : existing.familyMembers || [];
+  const defaultHistoryNote = `Permohonan diperbaiki dan diajukan ulang langsung ke ${targetInfo.label}.`;
   const nextHistory = sanitizeHistory([
     ...existing.history,
     {
@@ -688,7 +719,7 @@ export async function resubmitPermohonan(
       actorName: user.displayName,
       actorRole: user.role,
       action: 'SUBMIT',
-      note: safeStr(body.note, 240) || 'Berkas telah diperbaiki dan diajukan ulang.',
+      note: safeStr(body.note, 240) || defaultHistoryNote,
       declarationChecked: true,
     },
   ]);
@@ -710,14 +741,29 @@ export async function resubmitPermohonan(
     updatedAtIso: nowIso,
     updatedAt: serverTimestamp(),
   };
+  if (existing.status === 'REJECTED_BY_RT') {
+    updatePayload.rtDeclarationAccepted = false;
+  } else if (existing.status === 'REJECTED_BY_RW') {
+    updatePayload.rwDeclarationAccepted = false;
+  }
   const nik = safeStr(body.applicantNik ?? existing.applicantNik ?? '', 30);
   if (nik) updatePayload.applicantNik = nik;
+
+  if (Array.isArray(options?.attachments)) {
+    updatePayload.attachments = sanitizeAttachments(options.attachments);
+  }
 
   const path = `${COLLECTION_PERMOHONAN}/${id}`;
   try {
     await updateDoc(doc(db, COLLECTION_PERMOHONAN, id), updatePayload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  if (options?.newAttachmentBlobs?.length) {
+    for (const entry of options.newAttachmentBlobs) {
+      cacheLocalAttachmentBlob(id, entry.id, entry.blob);
+    }
   }
 
   await Promise.allSettled([
@@ -727,7 +773,7 @@ export async function resubmitPermohonan(
       applicationId: id,
       ticketNumber: existing.ticketNumber,
       letterCode: existing.letterCode,
-      note: 'Berkas diperbaiki dan diajukan ulang.',
+      note: defaultHistoryNote,
     }),
     syncRekapOnStatusChange(existing.status, nextStatus, existing.createdAt),
   ]);
@@ -764,6 +810,12 @@ export async function addPermohonanAttachmentMeta(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    console.warn('Attachment update rejected:', {
+      appId,
+      existingStatus: existing.status,
+      existingSource: existing.source,
+      attachmentCount: nextAttachments.length,
+    });
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
   return meta;
@@ -914,6 +966,7 @@ export async function verifyPermohonan(
   return {
     ...existing,
     ...patch,
+    hasAssignedSignatory: patch.assignedSignatoryId ? true : existing.hasAssignedSignatory,
     updatedAt: nowIso,
   } as LetterApplication;
 }
@@ -1408,7 +1461,23 @@ export async function listRekapSummary(): Promise<RekapSummaryDoc[]> {
   }
 }
 
+const RESETTABLE_TRANSACTION_COLLECTIONS = new Set<string>([
+  COLLECTION_PERMOHONAN,
+  COLLECTION_REKAP,
+  COLLECTION_LOG,
+]);
+
+const PROTECTED_PERMANENT_COLLECTIONS = new Set<string>([
+  COLLECTION_PETUGAS,
+  COLLECTION_SUPERVISORS,
+  'admins',
+  'users',
+]);
+
 async function deleteCollectionInBatches(colName: string): Promise<number> {
+  if (PROTECTED_PERMANENT_COLLECTIONS.has(colName) || !RESETTABLE_TRANSACTION_COLLECTIONS.has(colName)) {
+    throw new Error(`Akses ditolak: koleksi permanen "${colName}" tidak boleh dihapus.`);
+  }
   let deleted = 0;
   while (true) {
     const snap = await getDocs(query(collection(db, colName), limit(400)));
@@ -1425,20 +1494,25 @@ async function deleteCollectionInBatches(colName: string): Promise<number> {
 }
 
 /**
- * Resets ONLY transaction collections (`permohonan`, `rekap`, `log_aktivitas`) and ticket counter.
+ * Resets ONLY transaction collections (`permohonan`, `rekap`, `counters`, and optionally `log_aktivitas`).
  * NEVER touches permanent collections (`petugas`, `supervisors`, `admins`, `users`).
  */
-export async function resetTrialTransactions(admin: SessionUser): Promise<{
+export async function resetTrialTransactions(
+  admin: SessionUser,
+  options?: { deleteLogs?: boolean }
+): Promise<{
   permohonanDeleted: number;
   rekapDeleted: number;
   logDeleted: number;
+  countersReset: boolean;
 }> {
   if (admin.role !== 'ADMIN') {
     throw new Error('Hanya Admin yang dapat mereset data uji coba.');
   }
+  const deleteLogs = Boolean(options?.deleteLogs);
   const permohonanDeleted = await deleteCollectionInBatches(COLLECTION_PERMOHONAN);
   const rekapDeleted = await deleteCollectionInBatches(COLLECTION_REKAP);
-  const logDeleted = await deleteCollectionInBatches(COLLECTION_LOG);
+  const logDeleted = deleteLogs ? await deleteCollectionInBatches(COLLECTION_LOG) : 0;
   await setDoc(doc(db, COLLECTION_COUNTERS, 'permohonan'), {
     year: new Date().getFullYear(),
     nextSequence: 1,
@@ -1447,9 +1521,11 @@ export async function resetTrialTransactions(admin: SessionUser): Promise<{
   await appendLogAktivitas({
     actor: admin,
     action: 'RESET_TRANSAKSI',
-    note: `Reset data uji coba selesai (${permohonanDeleted} permohonan, ${rekapDeleted} rekap, ${logDeleted} log dihapus). Koleksi permanen petugas tetap aman.`,
+    note: deleteLogs
+      ? `Reset data uji coba selesai (${permohonanDeleted} permohonan, ${rekapDeleted} rekap, ${logDeleted} log_aktivitas dihapus; counters/permohonan direset ke 1). Koleksi permanen (petugas, admins, supervisors, users) tetap aman.`
+      : `Reset data uji coba selesai (${permohonanDeleted} permohonan, ${rekapDeleted} rekap dihapus; log_aktivitas dipertahankan; counters/permohonan direset ke 1). Koleksi permanen (petugas, admins, supervisors, users) tetap aman.`,
   });
-  return { permohonanDeleted, rekapDeleted, logDeleted };
+  return { permohonanDeleted, rekapDeleted, logDeleted, countersReset: true };
 }
 
 // =====================================

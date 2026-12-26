@@ -16,8 +16,12 @@ import {
 import {
   buildStatusWhatsAppMessage,
   buildWhatsAppLink,
+  F13_SUBTYPES,
   formatDateTimeId,
+  formatRupiah,
   getAttachmentInfo,
+  LETTER_MAP,
+  matchesSupervisorAssignment,
   ROLE_LABELS,
   RT_DECLARATION_TEXT,
   RW_DECLARATION_TEXT,
@@ -71,6 +75,181 @@ const WORKFLOW_STEPS = [
   'Siap Cetak',
 ];
 
+const HIDDEN_FORM_DATA_KEYS = new Set([
+  'jenazahAlamatSama',
+  'pelaporAlamatSama',
+  'anakAlamatSama',
+  'usahaAlamatSama',
+]);
+
+const FORM_FIELD_LABELS: Record<string, string> = {
+  // Identitas & umum
+  nama: 'Nama Lengkap',
+  nik: 'NIK',
+  ttl: 'Tempat / Tanggal Lahir',
+  jenisKelamin: 'Jenis Kelamin',
+  agama: 'Agama',
+  statusPerkawinan: 'Status Perkawinan',
+  pekerjaan: 'Pekerjaan',
+  alamatDetail: 'Alamat Jalan / Dusun',
+  keperluan: 'Keperluan / Tujuan Surat',
+  ket: 'Keterangan',
+  keterangan: 'Keterangan',
+  // F.07 PBI JKN
+  sifat: 'Sifat Surat',
+  lampiran: 'Lampiran',
+  perihal: 'Perihal',
+  nomorPeserta: 'Nomor Kepesertaan',
+  noBpjs: 'Nomor BPJS / JKN',
+  nomorBpjs: 'Nomor BPJS / JKN',
+  noKis: 'Nomor KIS',
+  nomorKartu: 'Nomor Kartu',
+  noKk: 'Nomor KK',
+  nomorKk: 'Nomor KK',
+  // F.09 Kematian
+  jenazahNama: 'Nama Almarhum/Almarhumah',
+  jenazahNik: 'NIK Almarhum/Almarhumah',
+  jenazahTtl: 'Tempat / Tgl. Lahir Almarhum/Almarhumah',
+  jenazahJk: 'Jenis Kelamin Almarhum/Almarhumah',
+  jenazahAgama: 'Agama Almarhum/Almarhumah',
+  jenazahPekerjaan: 'Pekerjaan Terakhir',
+  jenazahAlamat: 'Alamat Almarhum/Almarhumah',
+  hariTanggalWafat: 'Hari / Tanggal Meninggal',
+  waktuWafat: 'Waktu Meninggal',
+  tempatWafat: 'Tempat Meninggal',
+  penyebabWafat: 'Sebab Meninggal',
+  dimakamkanDi: 'Dimakamkan Di',
+  pelaporNama: 'Nama Pelapor',
+  pelaporNik: 'NIK Pelapor',
+  pelaporTtl: 'Tempat / Tgl. Lahir Pelapor',
+  pelaporPekerjaan: 'Pekerjaan Pelapor',
+  pelaporAlamat: 'Alamat Pelapor',
+  pelaporDusun: 'Dusun / Lingkungan Pelapor',
+  pelaporRt: 'RT Pelapor',
+  pelaporRw: 'RW Pelapor',
+  pelaporDesa: 'Desa / Kelurahan Pelapor',
+  pelaporKecamatan: 'Kecamatan Pelapor',
+  pelaporKabKota: 'Kabupaten / Kota Pelapor',
+  hubunganPelapor: 'Hubungan dengan Almarhum/Almarhumah',
+  // F.11 Domisili Penduduk
+  alamatAsal: 'Alamat Asal (Sesuai E-KTP)',
+  alamatAsalDusun: 'Dusun / Jalan Asal (E-KTP)',
+  alamatAsalRt: 'RT Asal (E-KTP)',
+  alamatAsalRw: 'RW Asal (E-KTP)',
+  desaAsal: 'Desa / Kelurahan Asal',
+  kecamatanAsal: 'Kecamatan Asal',
+  kotaAsal: 'Kota / Kabupaten Asal',
+  provinsiAsal: 'Provinsi Asal',
+  kodePosAsal: 'Kode Pos Asal',
+  statusTinggal: 'Status Tempat Tinggal',
+  statusTempatTinggal: 'Status Tempat Tinggal',
+  // F.13 Domisili Lembaga / PT / CV / Sekolah / Kantor
+  namaEntitas: 'Nama Lembaga / Perusahaan / Instansi',
+  pimpinan: 'Pimpinan / Penanggung Jawab',
+  jabatan: 'Jabatan',
+  ketua: 'Ketua',
+  sekretaris: 'Sekretaris',
+  bendahara: 'Bendahara',
+  npsn: 'NPSN',
+  // F.20 Janda / Duda
+  statusJandaDuda: 'Status (Janda / Duda)',
+  namaPasangan: 'Nama Mantan Pasangan / Almarhum(ah)',
+  namaMantanPasangan: 'Nama Mantan Pasangan / Almarhum(ah)',
+  namaAlmarhum: 'Nama Almarhum / Almarhumah',
+  sebabStatus: 'Sebab / Keterangan Status',
+  keteranganStatus: 'Keterangan Status',
+  // F.22 SKTM Sekolah
+  anakNama: 'Nama Lengkap Anak / Siswa',
+  anakNik: 'NIK Anak / Siswa',
+  anakTtl: 'Tempat / Tgl. Lahir Anak / Siswa',
+  anakJk: 'Jenis Kelamin Anak / Siswa',
+  anakAlamat: 'Alamat Anak / Siswa',
+  sekolah: 'Nama Sekolah / Kampus',
+  namaSekolah: 'Nama Sekolah / Kampus',
+  kelas: 'Kelas / Semester',
+  alasanSktm: 'Alasan / Keterangan Tidak Mampu',
+  // F.23 Penghasilan
+  penghasilanNominal: 'Penghasilan per Bulan',
+  penghasilanTerbilang: 'Terbilang Penghasilan',
+  // F.24 & F.28 Usaha
+  namaUsaha: 'Nama Usaha',
+  bidangUsaha: 'Bidang / Jenis Usaha',
+  jenisUsaha: 'Jenis / Bidang Usaha',
+  alamatUsaha: 'Alamat Tempat Usaha',
+  // F.27 Belum Memiliki Rumah
+  statusRumah: 'Status Kepemilikan Rumah',
+  keteranganRumah: 'Keterangan Tempat Tinggal',
+};
+
+function humanizeFieldKey(key: string): string {
+  return key
+    .replace(/[_-]+/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+    .replace(/\bNik\b/g, 'NIK')
+    .replace(/\bKk\b/g, 'KK')
+    .replace(/\bTtl\b/g, 'TTL')
+    .replace(/\bRt\b/g, 'RT')
+    .replace(/\bRw\b/g, 'RW')
+    .replace(/\bNpsn\b/g, 'NPSN')
+    .replace(/\bBpjs\b/g, 'BPJS')
+    .replace(/\bPbi\b/g, 'PBI')
+    .replace(/\bJkn\b/g, 'JKN')
+    .replace(/\bKis\b/g, 'KIS')
+    .replace(/\bJk\b/g, 'Jenis Kelamin');
+}
+
+function isNonEmptyValue(value: unknown): boolean {
+  if (value === null || value === undefined) return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === 'string') return value.trim().length > 0;
+  return true;
+}
+
+function formatFormDataDisplayValue(key: string, value: unknown): string {
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => (typeof item === 'object' ? JSON.stringify(item) : String(item).trim()))
+      .filter(Boolean)
+      .join(', ');
+  }
+  if (typeof value === 'boolean') {
+    return value ? 'Ya' : 'Tidak';
+  }
+  const str = String(value).trim();
+  if (key === 'penghasilanNominal') {
+    const formatted = formatRupiah(str);
+    return formatted === '-' ? str : `Rp ${formatted}`;
+  }
+  if (key === 'waktuWafat' && str && !/\bwib\b/i.test(str)) {
+    return `${str} WIB`;
+  }
+  return str;
+}
+
+function resolveFieldLabel(
+  application: LetterApplication,
+  key: string
+): string {
+  const def = LETTER_MAP[application.letterCode];
+  if (def) {
+    const match = def.fields.find((f) => {
+      if (f.key !== key) return false;
+      if (def.hasF13SubTypes && f.f13SubTypes && application.f13SubType) {
+        return f.f13SubTypes.includes(application.f13SubType);
+      }
+      return true;
+    });
+    if (match) {
+      if (key === 'keperluan') return 'Keperluan / Tujuan Surat';
+      return match.label;
+    }
+  }
+  return FORM_FIELD_LABELS[key] || humanizeFieldKey(key);
+}
+
 export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
   application,
   user,
@@ -108,6 +287,18 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
   const statusInfo = STATUS_LABELS[application.status];
   const signatoryInfo = SIGNATORIES[application.assignedSignatoryId] || SIGNATORIES.LURAH;
 
+  const canPreviewOfficialLetter =
+    user.role === 'ADMIN' ||
+    user.role === 'FRONT_OFFICE' ||
+    user.role === 'SUPERVISOR';
+  const canSendWhatsAppNotification =
+    user.role === 'ADMIN' ||
+    user.role === 'FRONT_OFFICE' ||
+    user.role === 'SUPERVISOR' ||
+    user.role === 'KETUA_RT' ||
+    user.role === 'KETUA_RW';
+  const currentTab: 'DETAIL' | 'SURAT' = canPreviewOfficialLetter ? activeTab : 'DETAIL';
+
   const canVerifyAsRt =
     user.role === 'KETUA_RT' && application.status === 'SUBMITTED_TO_RT';
   const canVerifyAsRw =
@@ -117,7 +308,7 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
   const canVerifyAsSupervisor =
     user.role === 'SUPERVISOR' &&
     application.status === 'SUBMITTED_TO_SUPERVISOR' &&
-    (!user.signatoryId || user.signatoryId === application.assignedSignatoryId);
+    matchesSupervisorAssignment(application, user);
   const canAdminBypass =
     user.role === 'ADMIN' &&
     application.status !== 'READY_TO_PRINT' &&
@@ -127,10 +318,37 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
     (user.role === 'FRONT_OFFICE' || user.role === 'ADMIN') &&
     (application.status === 'READY_TO_PRINT' || application.status === 'COMPLETED');
 
+  const isRejectedStatus =
+    application.status === 'REJECTED_BY_RT' ||
+    application.status === 'REJECTED_BY_RW' ||
+    application.status === 'REJECTED_BY_FO' ||
+    application.status === 'REJECTED_BY_SUPERVISOR';
+
+  const getRejectedByLabel = (): string => {
+    const rawRole = String(application.rejectedByRole || '').trim();
+    if (rawRole === 'RT') return ROLE_LABELS.KETUA_RT;
+    if (rawRole === 'RW') return ROLE_LABELS.KETUA_RW;
+    if (application.rejectedByRole && ROLE_LABELS[application.rejectedByRole]) {
+      return ROLE_LABELS[application.rejectedByRole];
+    }
+    switch (application.status) {
+      case 'REJECTED_BY_RT':
+        return ROLE_LABELS.KETUA_RT;
+      case 'REJECTED_BY_RW':
+        return ROLE_LABELS.KETUA_RW;
+      case 'REJECTED_BY_FO':
+        return ROLE_LABELS.FRONT_OFFICE;
+      case 'REJECTED_BY_SUPERVISOR':
+        return ROLE_LABELS.SUPERVISOR;
+      default:
+        return 'Petugas';
+    }
+  };
+
   const canResubmit =
-    application.status.startsWith('REJECTED') &&
+    isRejectedStatus &&
     (user.role === 'ADMIN' ||
-      application.applicantUid === user.id ||
+      (user.role === 'WARGA' && application.applicantUid === user.id) ||
       (user.role === 'FRONT_OFFICE' && application.source === 'FRONT_OFFICE'));
 
   const handleVerify = async (decision: 'APPROVE' | 'REJECT') => {
@@ -396,16 +614,26 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
     }
   };
 
-  const waMessage = buildStatusWhatsAppMessage(application);
-  const waHref = buildWhatsAppLink(application.applicantPhone, waMessage);
+  const waMessage = canSendWhatsAppNotification ? buildStatusWhatsAppMessage(application) : '';
+  const waHref = canSendWhatsAppNotification
+    ? buildWhatsAppLink(application.applicantPhone, waMessage)
+    : '';
 
   return (
-    <div className="print-modal-root fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-2 sm:p-6 overflow-y-auto">
-      <div className="print-modal-card w-full max-w-5xl bg-white border border-slate-200 rounded-xl flex flex-col max-h-[94vh]">
+    <div className="print-modal-root fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-1.5 sm:p-6 overflow-y-auto">
+      <div className="print-modal-card w-full max-w-5xl bg-white border border-slate-200 rounded-lg sm:rounded-xl flex flex-col max-h-[96vh] sm:max-h-[94vh]">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-4 shrink-0 no-print">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5 sm:gap-4 shrink-0 no-print">
+          <div className="min-w-0 flex-1 pr-7 sm:pr-0 relative">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup modal"
+              className="sm:hidden absolute -top-0.5 right-0 p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-slate-500">
               <span className="font-mono font-semibold text-slate-900 tabular-nums">
                 {application.ticketNumber}
               </span>
@@ -414,24 +642,27 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
               <span aria-hidden="true">·</span>
               <span className={`font-semibold ${statusInfo.colorClass}`}>{statusInfo.label}</span>
             </div>
-            <h2 className="text-lg font-bold text-slate-900 mt-0.5 truncate">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 mt-0.5 leading-snug break-words">
               {application.letterTitle} — {application.applicantName}
             </h2>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <a
-              href={waHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-700 text-white hover:bg-emerald-800 whitespace-nowrap"
-            >
-              <MessageCircle className="w-3.5 h-3.5" />
-              Notifikasi WhatsApp
-            </a>
+            {canSendWhatsAppNotification && (
+              <a
+                href={waHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-700 text-white hover:bg-emerald-800 whitespace-nowrap w-full sm:w-auto"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                Notifikasi WhatsApp
+              </a>
+            )}
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100"
+              aria-label="Tutup modal"
+              className="hidden sm:inline-flex p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100"
             >
               <X className="w-5 h-5" />
             </button>
@@ -439,36 +670,38 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
         </div>
 
         {/* Tab Bar */}
-        <div className="px-6 pt-3 border-b border-slate-200 flex items-center justify-between gap-4 shrink-0 no-print">
-          <div className="flex items-center gap-1">
+        <div className="px-4 sm:px-6 pt-2.5 sm:pt-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 shrink-0 no-print">
+          <div className="flex items-center gap-1 overflow-x-auto -mx-1 px-1">
             <button
               type="button"
               onClick={() => setActiveTab('DETAIL')}
-              className={`px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
-                activeTab === 'DETAIL'
+              className={`px-3 sm:px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                currentTab === 'DETAIL'
                   ? 'border-[#0F2942] text-[#0F2942]'
                   : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}
             >
               Detail & Alur Verifikasi
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('SURAT')}
-              className={`px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
-                activeTab === 'SURAT'
-                  ? 'border-[#0F2942] text-[#0F2942]'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              Pratinjau Surat Resmi (Arial 12)
-            </button>
+            {canPreviewOfficialLetter && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('SURAT')}
+                className={`px-3 sm:px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                  currentTab === 'SURAT'
+                    ? 'border-[#0F2942] text-[#0F2942]'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Pratinjau Surat Resmi (Arial 12)
+              </button>
+            )}
           </div>
           {canAdminBypass && (
             <button
               type="button"
               onClick={() => setBypassOpen((v) => !v)}
-              className="mb-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 whitespace-nowrap"
+              className="mb-2 self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 whitespace-nowrap"
             >
               <ShieldAlert className="w-3.5 h-3.5" />
               Bypass Darurat Admin
@@ -477,7 +710,7 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 sm:space-y-6">
           {notice && (
             <div
               className={`p-3 rounded-lg text-xs border no-print ${
@@ -487,6 +720,41 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
               }`}
             >
               {notice.text}
+            </div>
+          )}
+
+          {/* Rejection Alert Banner */}
+          {isRejectedStatus && (
+            <div className="p-4 rounded-xl bg-red-50 border border-red-300 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 no-print">
+              <div className="flex items-start gap-3 min-w-0">
+                <XCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                <div className="min-w-0 space-y-1">
+                  <div className="text-xs font-bold text-red-900">
+                    Permohonan Ditolak oleh {getRejectedByLabel()}
+                  </div>
+                  <p className="text-xs text-red-800 leading-relaxed whitespace-pre-wrap break-words">
+                    <strong>Alasan Penolakan:</strong>{' '}
+                    {application.rejectionReason?.trim() ||
+                      'Tidak ada catatan penolakan tambahan. Silakan periksa kembali kelengkapan data dan lampiran Anda.'}
+                  </p>
+                  {canResubmit && (
+                    <p className="text-[11px] text-red-700">
+                      Setelah diperbaiki dan diajukan ulang, berkas akan langsung diteruskan kembali ke{' '}
+                      <strong>{getRejectedByLabel()}</strong>.
+                    </p>
+                  )}
+                </div>
+              </div>
+              {canResubmit && (
+                <button
+                  type="button"
+                  onClick={() => onRequestResubmit(application)}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-700 rounded-lg hover:bg-red-800 shrink-0 whitespace-nowrap"
+                >
+                  <FileText className="w-4 h-4" />
+                  Perbaiki & Ajukan Ulang
+                </button>
+              )}
             </div>
           )}
 
@@ -549,7 +817,7 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
             </form>
           )}
 
-          {activeTab === 'SURAT' ? (
+          {canPreviewOfficialLetter && currentTab === 'SURAT' ? (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-slate-50 border border-slate-200 rounded-lg no-print">
                 <div className="text-xs text-slate-600">
@@ -607,7 +875,9 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                   )}
                 </div>
               </div>
-              <OfficialLetterPreview application={application} />
+              <div className="overflow-x-auto -mx-2 px-2">
+                <OfficialLetterPreview application={application} />
+              </div>
             </div>
           ) : (
             <div className="space-y-6">
@@ -652,17 +922,11 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                     );
                   })}
                 </div>
-                {application.rejectionReason && (
-                  <div className="mt-4 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
-                    <strong>Alasan Penolakan ({application.rejectedByRole ? ROLE_LABELS[application.rejectedByRole] : 'Petugas'}):</strong>{' '}
-                    {application.rejectionReason}
-                  </div>
-                )}
               </div>
 
               {/* Google Drive Archive Link */}
               {application.drivePdfUrl && (
-                <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3">
+                <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3">
                   <div className="text-xs text-emerald-900">
                     <strong>Arsip Google Drive Tersimpan:</strong> PDF gabungan surat + seluruh lampiran telah diarsipkan.
                   </div>
@@ -670,7 +934,7 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                     href={application.drivePdfUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-white border border-emerald-300 rounded-lg hover:bg-emerald-100 whitespace-nowrap"
+                    className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-white border border-emerald-300 rounded-lg hover:bg-emerald-100 whitespace-nowrap"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     Buka di Drive
@@ -678,26 +942,251 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                 </div>
               )}
 
-              {/* Metadata Grid */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Data Pemohon, Rincian Isi Surat & Dokumen Lampiran */}
+              <div className="space-y-6">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 mb-3">Data Pemohon & Berkas</h3>
                   <dl className="divide-y divide-slate-100 border border-slate-200 rounded-lg text-xs">
                     {[
-                      ['Nama Pemohon', application.applicantName],
-                      ['Sumber Pengajuan', application.source === 'FRONT_OFFICE' ? 'Front Office' : 'Mandiri (Warga)'],
-                      ['Wilayah', `Lingkungan ${application.lingkungan} · RT ${application.rt} / RW ${application.rw}`],
-                      ['WhatsApp', application.applicantPhone],
-                      ['Pejabat Penandatangan', `${signatoryInfo.label} (${signatoryInfo.name})`],
-                      ['Waktu Pengajuan', formatDateTimeId(application.createdAt)],
-                    ].map(([k, v]) => (
-                      <div key={k} className="px-3.5 py-2.5 flex justify-between gap-4">
-                        <dt className="text-slate-500">{k}</dt>
-                        <dd className="font-medium text-slate-900 text-right">{v}</dd>
-                      </div>
-                    ))}
+                      { label: 'Nama Pemohon', value: application.applicantName, mono: false },
+                      {
+                        label: 'NIK Pemohon',
+                        value: application.applicantNik?.trim() || '',
+                        mono: true,
+                      },
+                      {
+                        label: 'Sumber Pengajuan',
+                        value:
+                          application.source === 'FRONT_OFFICE'
+                            ? 'Front Office'
+                            : 'Mandiri (Warga)',
+                        mono: false,
+                      },
+                      {
+                        label: 'Wilayah',
+                        value: `Lingkungan ${application.lingkungan} · RT ${application.rt} / RW ${application.rw}`,
+                        mono: false,
+                      },
+                      { label: 'WhatsApp', value: application.applicantPhone?.trim() || '', mono: true },
+                      {
+                        label: 'Pejabat Penandatangan',
+                        value: `${signatoryInfo.label} (${signatoryInfo.name})`,
+                        mono: false,
+                      },
+                      {
+                        label: 'Waktu Pengajuan',
+                        value: formatDateTimeId(application.createdAt),
+                        mono: false,
+                      },
+                    ]
+                      .filter((item) => item.value.trim().length > 0)
+                      .map((item) => (
+                        <div key={item.label} className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:justify-between gap-0.5 sm:gap-4">
+                          <dt className="text-slate-500 shrink-0">{item.label}</dt>
+                          <dd
+                            className={`font-medium text-slate-900 sm:text-right break-words ${
+                              item.mono ? 'font-mono tabular-nums' : ''
+                            }`}
+                          >
+                            {item.value}
+                          </dd>
+                        </div>
+                      ))}
                   </dl>
                 </div>
+
+                {/* Rincian Isi Surat */}
+                {(() => {
+                  const rawFormData = (application.formData || {}) as Record<string, unknown>;
+                  const def = LETTER_MAP[application.letterCode];
+                  const f13Label =
+                    application.letterCode === 'F.13' && application.f13SubType
+                      ? F13_SUBTYPES.find((s) => s.value === application.f13SubType)?.label ||
+                        application.f13SubType
+                      : '';
+
+                  const orderedKeys: string[] = [];
+                  const seenKeys = new Set<string>();
+                  const addKey = (k: string) => {
+                    if (HIDDEN_FORM_DATA_KEYS.has(k) || seenKeys.has(k)) return;
+                    if (!isNonEmptyValue(rawFormData[k])) return;
+                    seenKeys.add(k);
+                    orderedKeys.push(k);
+                  };
+
+                  if (def) {
+                    for (const f of def.fields) {
+                      if (def.hasF13SubTypes && f.f13SubTypes && application.f13SubType) {
+                        if (!f.f13SubTypes.includes(application.f13SubType)) continue;
+                      }
+                      addKey(f.key);
+                    }
+                  }
+                  for (const k of Object.keys(rawFormData)) {
+                    addKey(k);
+                  }
+
+                  const purposeKey = orderedKeys.includes('keperluan')
+                    ? 'keperluan'
+                    : orderedKeys.includes('perihal')
+                    ? 'perihal'
+                    : null;
+                  const purposeValue = purposeKey
+                    ? formatFormDataDisplayValue(purposeKey, rawFormData[purposeKey])
+                    : '';
+
+                  const detailItems: { key: string; label: string; value: string; mono: boolean }[] = [];
+                  if (f13Label) {
+                    detailItems.push({
+                      key: 'f13SubType',
+                      label: 'Jenis Entitas (F.13)',
+                      value: f13Label,
+                      mono: false,
+                    });
+                  }
+                  for (const k of orderedKeys) {
+                    if (k === purposeKey) continue;
+                    const value = formatFormDataDisplayValue(k, rawFormData[k]);
+                    if (!value) continue;
+                    detailItems.push({
+                      key: k,
+                      label: resolveFieldLabel(application, k),
+                      value,
+                      mono: /nik|npsn|bpjs|kis|kodepos|nomor|noKk/i.test(k),
+                    });
+                  }
+
+                  const familyRows = (application.familyMembers || []).filter(
+                    (m) =>
+                      m &&
+                      (m.nama?.trim() ||
+                        m.nik?.trim() ||
+                        m.ttl?.trim() ||
+                        m.shdk?.trim() ||
+                        m.ket?.trim() ||
+                        m.alamat?.trim())
+                  );
+                  const showFamilyAlamat = familyRows.some((m) => m.alamat?.trim());
+                  const showFamilyShdk = familyRows.some((m) => m.shdk?.trim());
+                  const showFamilyKet = familyRows.some((m) => m.ket?.trim());
+
+                  const hasAnyContent =
+                    Boolean(purposeValue) || detailItems.length > 0 || familyRows.length > 0;
+
+                  return (
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 mb-3">
+                        Rincian Isi Surat ({application.letterCode})
+                      </h3>
+                      {!hasAnyContent ? (
+                        <div className="p-4 border border-dashed border-slate-300 rounded-lg text-xs text-slate-500 text-center">
+                          Belum ada rincian isi surat yang tersimpan.
+                        </div>
+                      ) : (
+                        <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
+                          {purposeValue && (
+                            <div className="px-4 py-3 bg-blue-50/70 border-b border-slate-200 text-xs">
+                              <div className="text-[11px] font-semibold text-blue-900 uppercase tracking-wide">
+                                {purposeKey === 'perihal'
+                                  ? 'Perihal / Tujuan Surat'
+                                  : 'Keperluan / Tujuan Surat'}
+                              </div>
+                              <div className="mt-0.5 font-semibold text-slate-900 whitespace-pre-line">
+                                {purposeValue}
+                              </div>
+                            </div>
+                          )}
+
+                          {detailItems.length > 0 && (
+                            <dl className="grid grid-cols-1 md:grid-cols-2 divide-y divide-slate-100 text-xs">
+                              {detailItems.map((item, idx) => (
+                                <div
+                                  key={item.key}
+                                  className={`px-3.5 py-2.5 flex flex-col sm:flex-row sm:justify-between gap-0.5 sm:gap-4 ${
+                                    idx % 2 === 0 ? 'md:border-r md:border-slate-100' : ''
+                                  }`}
+                                >
+                                  <dt className="text-slate-500 shrink-0 sm:max-w-[46%]">
+                                    {item.label}
+                                  </dt>
+                                  <dd
+                                    className={`font-medium text-slate-900 sm:text-right whitespace-pre-line break-words ${
+                                      item.mono ? 'font-mono tabular-nums' : ''
+                                    }`}
+                                  >
+                                    {item.value}
+                                  </dd>
+                                </div>
+                              ))}
+                            </dl>
+                          )}
+
+                          {familyRows.length > 0 && (
+                            <div className="border-t border-slate-200 p-3.5 bg-slate-50/50">
+                              <div className="text-xs font-bold text-slate-900 mb-2">
+                                Daftar Anggota Keluarga / Terdaftar ({familyRows.length})
+                              </div>
+                              <div className="overflow-x-auto border border-slate-200 rounded-lg bg-white">
+                                <table className="w-full text-left text-xs border-collapse">
+                                  <thead>
+                                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                                      <th className="px-2.5 py-2 font-semibold w-8 text-center">No</th>
+                                      <th className="px-2.5 py-2 font-semibold">Nama Lengkap</th>
+                                      <th className="px-2.5 py-2 font-semibold">NIK</th>
+                                      <th className="px-2.5 py-2 font-semibold">Tempat / Tgl. Lahir</th>
+                                      {showFamilyAlamat && (
+                                        <th className="px-2.5 py-2 font-semibold">Alamat</th>
+                                      )}
+                                      {showFamilyShdk && (
+                                        <th className="px-2.5 py-2 font-semibold">SHDK</th>
+                                      )}
+                                      {showFamilyKet && (
+                                        <th className="px-2.5 py-2 font-semibold">Keterangan</th>
+                                      )}
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {familyRows.map((member, idx) => (
+                                      <tr key={`${member.nik || member.nama}-${idx}`}>
+                                        <td className="px-2.5 py-2 text-center text-slate-500 font-mono tabular-nums">
+                                          {idx + 1}
+                                        </td>
+                                        <td className="px-2.5 py-2 font-medium text-slate-900">
+                                          {member.nama || '-'}
+                                        </td>
+                                        <td className="px-2.5 py-2 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                                          {member.nik || '-'}
+                                        </td>
+                                        <td className="px-2.5 py-2 text-slate-700">
+                                          {member.ttl || '-'}
+                                        </td>
+                                        {showFamilyAlamat && (
+                                          <td className="px-2.5 py-2 text-slate-700">
+                                            {member.alamat || '-'}
+                                          </td>
+                                        )}
+                                        {showFamilyShdk && (
+                                          <td className="px-2.5 py-2 text-slate-700">
+                                            {member.shdk || '-'}
+                                          </td>
+                                        )}
+                                        {showFamilyKet && (
+                                          <td className="px-2.5 py-2 text-slate-700 whitespace-nowrap">
+                                            {member.ket || '-'}
+                                          </td>
+                                        )}
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 mb-3">
@@ -869,14 +1358,16 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                   )}
                   {canPrintAndArchive && (
                     <>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('SURAT')}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#173a5c]"
-                      >
-                        <Printer className="w-4 h-4" />
-                        Buka & Cetak Surat
-                      </button>
+                      {canPreviewOfficialLetter && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('SURAT')}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F2942] rounded-lg hover:bg-[#173a5c]"
+                        >
+                          <Printer className="w-4 h-4" />
+                          Buka & Cetak Surat
+                        </button>
+                      )}
                       {application.status === 'READY_TO_PRINT' && (
                         <button
                           type="button"
@@ -947,24 +1438,64 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
               <div className="pt-4 border-t border-slate-200">
                 <h3 className="text-sm font-bold text-slate-900 mb-3">Riwayat Verifikasi</h3>
                 <ol className="space-y-2.5">
-                  {[...application.history].reverse().map((log) => (
-                    <li
-                      key={log.id}
-                      className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1"
-                    >
-                      <div>
-                        <span className="font-semibold text-slate-900">{log.actorName}</span>{' '}
-                        <span className="text-slate-500">· {ROLE_LABELS[log.actorRole]}</span>
-                        {log.isBypass && (
-                          <span className="text-amber-700 font-semibold"> · Bypass Admin</span>
-                        )}
-                        {log.note && <p className="text-slate-700 mt-1">{log.note}</p>}
-                      </div>
-                      <span className="text-[11px] text-slate-500 font-mono tabular-nums shrink-0">
-                        {formatDateTimeId(log.timestamp)}
-                      </span>
-                    </li>
-                  ))}
+                  {[...application.history].reverse().map((log) => {
+                    const isResubmitLog =
+                      log.action === 'SUBMIT' && /diajukan ulang/i.test(log.note || '');
+                    const actionBadge = (() => {
+                      if (isResubmitLog) {
+                        return { label: 'Diajukan Ulang', cls: 'text-blue-700' };
+                      }
+                      switch (log.action) {
+                        case 'SUBMIT':
+                          return { label: 'Pengajuan Baru', cls: 'text-slate-600' };
+                        case 'APPROVE_RT':
+                          return { label: 'Disetujui RT', cls: 'text-emerald-700' };
+                        case 'REJECT_RT':
+                          return { label: 'Ditolak RT', cls: 'text-red-700' };
+                        case 'APPROVE_RW':
+                          return { label: 'Disetujui RW', cls: 'text-emerald-700' };
+                        case 'REJECT_RW':
+                          return { label: 'Ditolak RW', cls: 'text-red-700' };
+                        case 'APPROVE_FO':
+                          return { label: 'Disetujui Front Office', cls: 'text-emerald-700' };
+                        case 'REJECT_FO':
+                          return { label: 'Ditolak Front Office', cls: 'text-red-700' };
+                        case 'APPROVE_SUPERVISOR':
+                          return { label: 'Disetujui Supervisor', cls: 'text-emerald-700' };
+                        case 'REJECT_SUPERVISOR':
+                          return { label: 'Ditolak Supervisor', cls: 'text-red-700' };
+                        case 'BYPASS_ADMIN':
+                          return { label: 'Bypass Admin', cls: 'text-amber-700' };
+                        case 'MARK_PRINTED':
+                          return { label: 'Selesai & Dicetak', cls: 'text-emerald-800' };
+                        case 'ARCHIVE_DRIVE':
+                          return { label: 'Arsip Google Drive', cls: 'text-blue-700' };
+                        default:
+                          return { label: log.action, cls: 'text-slate-600' };
+                      }
+                    })();
+                    return (
+                      <li
+                        key={log.id}
+                        className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1"
+                      >
+                        <div>
+                          <span className="font-semibold text-slate-900">{log.actorName}</span>{' '}
+                          <span className="text-slate-500">· {ROLE_LABELS[log.actorRole]}</span>
+                          <span className={`font-semibold ${actionBadge.cls}`}>
+                            {' '}· {actionBadge.label}
+                          </span>
+                          {log.isBypass && log.action !== 'BYPASS_ADMIN' && (
+                            <span className="text-amber-700 font-semibold"> · Bypass Admin</span>
+                          )}
+                          {log.note && <p className="text-slate-700 mt-1">{log.note}</p>}
+                        </div>
+                        <span className="text-[11px] text-slate-500 font-mono tabular-nums shrink-0">
+                          {formatDateTimeId(log.timestamp)}
+                        </span>
+                      </li>
+                    );
+                  })}
                 </ol>
               </div>
             </div>

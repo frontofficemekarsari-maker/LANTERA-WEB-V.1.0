@@ -5,6 +5,8 @@ import {
   formatF09Text,
   formatIndonesianDate,
   formatRupiah,
+  getAddressDisplayLines,
+  getCustomOrDefaultAddressLines,
   getF09AlmarhumAlamatLines,
   getF09PelaporAlamatLines,
   getF11AsalAlamatLines,
@@ -132,7 +134,12 @@ function drawKeyValueRows(
   for (const [label, value] of rows) {
     doc.text(label, leftX, y);
     doc.text(':', colonX, y);
-    const wrapped = doc.splitTextToSize(value || '-', maxWidth);
+    const segments = (value || '-').split('\n');
+    const wrapped = segments.flatMap((seg) => {
+      const text = seg.trim();
+      if (!text) return [''];
+      return doc.splitTextToSize(text, maxWidth) as string[];
+    });
     doc.text(wrapped, colonX + 4, y);
     y += wrapped.length * lineH + 1.2;
   }
@@ -741,6 +748,16 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
   const def = LETTER_MAP[app.letterCode];
   const f = app.formData || {};
   const fullAddress = getFullAddress(f.alamatDetail, app.lingkungan, app.rt, app.rw, false);
+  const addrLines = getAddressDisplayLines(f.alamatDetail, app.lingkungan, app.rt, app.rw);
+  const addrLinesWithDot = getAddressDisplayLines(
+    f.alamatDetail,
+    app.lingkungan,
+    app.rt,
+    app.rw,
+    { trailingDot: true }
+  );
+  const addrText = addrLines.join('\n');
+  const addrTextWithDot = addrLinesWithDot.join('\n');
   const pageCenterX = A4_SHORT_MM / 2; // 105 mm
 
   let y = drawKopSurat(doc, logo);
@@ -782,7 +799,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
         ['Status Perkawinan', f.statusPerkawinan || '-'],
         ['Pekerjaan', f.pekerjaan || '-'],
         ['Alamat', `${asal.line1}\n${asal.line2}`],
-        ['Alamat Domisili', `${fullAddress}\n${KELURAHAN_INFO.wilayahSuffix}.`],
+        ['Alamat Domisili', addrTextWithDot],
       ],
       y,
       leftMargin + 8,
@@ -855,7 +872,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     } else {
       rows.push(['Nama Kantor', f.namaEntitas || '-'], ['Kepala Dinas/Kantor', f.pimpinan || '-']);
     }
-    rows.push(['Alamat', `${fullAddress}\n${KELURAHAN_INFO.wilayahSuffix}`]);
+    rows.push(['Alamat', addrText]);
     y = drawKeyValueRows(doc, rows, y);
     y += 4;
     writeJustified(
@@ -876,7 +893,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
         ['Agama', f.agama || '-'],
         ['Status Perkawinan', f.statusPerkawinan || '-'],
         ['Pekerjaan', f.pekerjaan || '-'],
-        ['Alamat', `${fullAddress}\n${KELURAHAN_INFO.wilayahSuffix}`],
+        ['Alamat', addrText],
       ],
       y
     );
@@ -891,7 +908,15 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
         ['NIK', f.anakNik || '-'],
         ['Tempat Tgl. Lahir', f.anakTtl || '-'],
         ['Jenis Kelamin', f.anakJk || '-'],
-        ['Alamat', `${f.anakAlamat || fullAddress}\n${KELURAHAN_INFO.wilayahSuffix}`],
+        [
+          'Alamat',
+          getCustomOrDefaultAddressLines(
+            f.anakAlamat,
+            f.anakAlamatSama === 'true',
+            fullAddress,
+            addrLines
+          ).join('\n'),
+        ],
       ],
       y
     );
@@ -912,7 +937,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
         ['Jenis Kelamin', f.jenisKelamin || '-'],
         ['Agama', f.agama || '-'],
         ['Pekerjaan', f.pekerjaan || '-'],
-        ['Alamat', `${fullAddress}\n${KELURAHAN_INFO.wilayahSuffix}`],
+        ['Alamat', addrText],
       ],
       y
     );
@@ -935,7 +960,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
         ['Agama', f.agama || '-'],
         ['Status Perkawinan', f.statusPerkawinan || '-'],
         ['Pekerjaan', f.pekerjaan || '-'],
-        ['Alamat', `${fullAddress}\n${KELURAHAN_INFO.wilayahSuffix}`],
+        ['Alamat', addrText],
       ],
       y
     );
@@ -960,7 +985,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
         ['Pekerjaan', f.pekerjaan || '-'],
         ['Agama', f.agama || '-'],
         ['Status', f.statusJandaDuda || '-'],
-        ['Alamat', `${fullAddress}\n${KELURAHAN_INFO.wilayahSuffix}`],
+        ['Alamat', addrText],
       ],
       y
     );
@@ -985,8 +1010,16 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
         ['Pekerjaan', f.pekerjaan || '-'],
         ['Nama Usaha', f.namaUsaha || '-'],
         ['Bidang Usaha', f.bidangUsaha || '-'],
-        ['Alamat Usaha', `${f.alamatUsaha || fullAddress}\n${KELURAHAN_INFO.wilayahSuffix}`],
-        ['Alamat Pemilik', `${fullAddress}\n${KELURAHAN_INFO.wilayahSuffix}`],
+        [
+          'Alamat Usaha',
+          getCustomOrDefaultAddressLines(
+            f.alamatUsaha,
+            f.usahaAlamatSama === 'true',
+            fullAddress,
+            addrLines
+          ).join('\n'),
+        ],
+        ['Alamat Pemilik', addrText],
       ],
       y
     );
@@ -1012,7 +1045,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
             ['Jenis Kelamin', f.jenisKelamin || '-'],
             ['Agama', f.agama || '-'],
             ['Pekerjaan', f.pekerjaan || '-'],
-            ['Alamat', `${fullAddress}\n${KELURAHAN_INFO.wilayahSuffix}`],
+            ['Alamat', addrText],
           ]
         : [
             ['Nama', f.nama || app.applicantName],
@@ -1022,7 +1055,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
             ['Jenis Kelamin', f.jenisKelamin || '-'],
             ['Agama', f.agama || '-'],
             ['Pekerjaan', f.pekerjaan || '-'],
-            ['Alamat', `${fullAddress}\n${KELURAHAN_INFO.wilayahSuffix}`],
+            ['Alamat', addrText],
           ];
     y = drawKeyValueRows(doc, rows, y);
     y += 4;

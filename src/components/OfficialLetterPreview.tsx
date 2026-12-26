@@ -3,6 +3,8 @@ import {
   formatF09Text,
   formatIndonesianDate,
   formatRupiah,
+  getAddressDisplayLines,
+  getCustomOrDefaultAddressLines,
   getF09AlmarhumAlamatLines,
   getF09PelaporAlamatLines,
   getF11AsalAlamatLines,
@@ -63,6 +65,20 @@ const DataRow: React.FC<{ label: string; value: React.ReactNode }> = ({ label, v
   </tr>
 );
 
+const AddressLines: React.FC<{ lines: string[] }> = ({ lines }) => (
+  <>
+    {lines.map((line, idx) => {
+      const isWilayahOrKel =
+        /^(Lingkungan\s+|RT\.\s*\d|Kelurahan\s+Mekarsari)/i.test(line);
+      return (
+        <div key={idx} className={isWilayahOrKel ? 'whitespace-nowrap' : undefined}>
+          {line}
+        </div>
+      );
+    })}
+  </>
+);
+
 const SignatureBlock: React.FC<{ application: LetterApplication }> = ({ application }) => {
   const sig = SIGNATORIES[application.assignedSignatoryId] || SIGNATORIES.LURAH;
   return (
@@ -92,6 +108,19 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
   );
   const f = application.formData || {};
   const fullAddr = getFullAddress(f.alamatDetail, application.lingkungan, application.rt, application.rw, false);
+  const addrLines = getAddressDisplayLines(
+    f.alamatDetail,
+    application.lingkungan,
+    application.rt,
+    application.rw
+  );
+  const addrLinesWithDot = getAddressDisplayLines(
+    f.alamatDetail,
+    application.lingkungan,
+    application.rt,
+    application.rw,
+    { trailingDot: true }
+  );
 
   // Special F.09 3-column landscape format matching attached PDF
   if (application.letterCode === 'F.09') {
@@ -403,12 +432,7 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
                 />
                 <DataRow
                   label="Alamat Domisili"
-                  value={
-                    <>
-                      <div>{fullAddr}</div>
-                      <div>{KELURAHAN_INFO.wilayahSuffix}.</div>
-                    </>
-                  }
+                  value={<AddressLines lines={addrLinesWithDot} />}
                 />
               </tbody>
             </table>
@@ -467,15 +491,7 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
                   <DataRow label="Kepala Dinas/Kantor" value={f.pimpinan} />
                 </>
               )}
-              <DataRow
-                label="Alamat"
-                value={
-                  <>
-                    <div>{fullAddr}</div>
-                    <div>{KELURAHAN_INFO.wilayahSuffix}</div>
-                  </>
-                }
-              />
+              <DataRow label="Alamat" value={<AddressLines lines={addrLines} />} />
             </tbody>
           </table>
           <p className="mb-3 text-justify">
@@ -504,15 +520,7 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
               <DataRow label="Agama" value={f.agama} />
               <DataRow label="Status Perkawinan" value={f.statusPerkawinan} />
               <DataRow label="Pekerjaan" value={f.pekerjaan} />
-              <DataRow
-                label="Alamat"
-                value={
-                  <>
-                    <div>{fullAddr}</div>
-                    <div>{KELURAHAN_INFO.wilayahSuffix}</div>
-                  </>
-                }
-              />
+              <DataRow label="Alamat" value={<AddressLines lines={addrLines} />} />
             </tbody>
           </table>
           <p className="mb-3 text-justify">
@@ -530,10 +538,14 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
               <DataRow
                 label="Alamat"
                 value={
-                  <>
-                    <div>{f.anakAlamat || fullAddr}</div>
-                    <div>{KELURAHAN_INFO.wilayahSuffix}</div>
-                  </>
+                  <AddressLines
+                    lines={getCustomOrDefaultAddressLines(
+                      f.anakAlamat,
+                      f.anakAlamatSama === 'true',
+                      fullAddr,
+                      addrLines
+                    )}
+                  />
                 }
               />
             </tbody>
@@ -557,15 +569,7 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
               <DataRow label="Jenis Kelamin" value={f.jenisKelamin} />
               <DataRow label="Agama" value={f.agama} />
               <DataRow label="Pekerjaan" value={f.pekerjaan} />
-              <DataRow
-                label="Alamat"
-                value={
-                  <>
-                    <div>{fullAddr}</div>
-                    <div>{KELURAHAN_INFO.wilayahSuffix}</div>
-                  </>
-                }
-              />
+              <DataRow label="Alamat" value={<AddressLines lines={addrLines} />} />
             </tbody>
           </table>
           <p className="mb-3 text-justify">
@@ -644,18 +648,22 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
                 <>
                   <DataRow label="Nama Usaha" value={f.namaUsaha} />
                   <DataRow label="Bidang Usaha" value={f.bidangUsaha} />
-                  <DataRow label="Alamat Usaha" value={f.alamatUsaha} />
+                  <DataRow
+                    label="Alamat Usaha"
+                    value={
+                      <AddressLines
+                        lines={getCustomOrDefaultAddressLines(
+                          f.alamatUsaha,
+                          f.usahaAlamatSama === 'true',
+                          fullAddr,
+                          addrLines
+                        )}
+                      />
+                    }
+                  />
                 </>
               )}
-              <DataRow
-                label="Alamat"
-                value={
-                  <>
-                    <div>{fullAddr}</div>
-                    <div>{KELURAHAN_INFO.wilayahSuffix}</div>
-                  </>
-                }
-              />
+              <DataRow label="Alamat" value={<AddressLines lines={addrLines} />} />
             </tbody>
           </table>
 

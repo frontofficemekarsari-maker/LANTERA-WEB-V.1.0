@@ -91,7 +91,9 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
       editingApp?.formData?.nik ||
       (editingApp?.letterCode === 'F.07' ? editingApp.familyMembers?.[0]?.nik || '' : '')
   );
-  const [applicantPhone, setApplicantPhone] = useState(editingApp?.applicantPhone || user.phone || '');
+  const [applicantPhone, setApplicantPhone] = useState(
+    editingApp ? editingApp.applicantPhone || '' : user.phone || ''
+  );
   const initialLingkungan =
     editingApp?.lingkungan && LINGKUNGAN_OPTIONS.includes(editingApp.lingkungan)
       ? editingApp.lingkungan
@@ -183,6 +185,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
   const [liveUploadedAttachments, setLiveUploadedAttachments] = useState<
     Partial<Record<AttachmentCategory, AttachmentMeta>>
   >({});
+  const [removedAttachmentIds, setRemovedAttachmentIds] = useState<string[]>([]);
   const [dragOverCat, setDragOverCat] = useState<AttachmentCategory | null>(null);
   const [uploadFeedback, setUploadFeedback] = useState<{
     cat: AttachmentCategory;
@@ -937,57 +940,88 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
           ]
         : undefined;
       let saved: LetterApplication;
-      if (isResubmit && editingApp) {
-        saved = await resubmitPermohonan(user, editingApp.id, {
-          applicantName: effectiveName,
-          applicantNik: applicantNik.trim() || formData.nik || undefined,
-          applicantPhone: applicantPhone.trim(),
-          rt,
-          rw,
-          lingkungan,
-          formData: submitFormData,
-          familyMembers: submitFamilyMembers,
-          declarationAccepted: true,
-        });
-      } else {
-        saved = await createPermohonan(user, {
-          letterCode,
-          letterTitle: currentDef.fullName,
-          f13SubType: currentDef.hasF13SubTypes ? f13SubType : undefined,
-          applicantName: effectiveName,
-          applicantNik: applicantNik.trim() || formData.nik || undefined,
-          applicantPhone: applicantPhone.trim(),
-          rt,
-          rw,
-          lingkungan,
-          assignedSignatoryId,
-          assignedSupervisorUsername: assignedSupervisorUsername || undefined,
-          formData: submitFormData,
-          familyMembers: submitFamilyMembers,
-          declarationAccepted: true,
-        });
-      }
-
-      // Save attachment metadata to Firestore & cache blob in memory for preview / PDF merge
+      const pendingAttachments: { meta: AttachmentMeta; blob: File }[] = [];
       for (const cat of ATTACHMENT_CATEGORIES) {
         const file = pendingFiles[cat];
         if (!file) continue;
-        const meta: AttachmentMeta = {
-          id: makeAttachmentId(),
-          category: cat,
-          originalName: file.name,
-          mimeType: file.type || 'application/octet-stream',
-          sizeBytes: file.size,
-          uploadedAt: new Date().toISOString(),
-        };
-        const savedMeta = await addPermohonanAttachmentMeta(user, saved.id, meta, file);
-        saved = {
-          ...saved,
-          attachments: [
-            ...saved.attachments.filter((a) => a.category !== cat || cat === 'DOKUMEN_OPSIONAL'),
-            savedMeta,
-          ],
-        };
+        pendingAttachments.push({
+          meta: {
+            id: makeAttachmentId(),
+            category: cat,
+            originalName: file.name,
+            mimeType: file.type || 'application/octet-stream',
+            sizeBytes: file.size,
+            uploadedAt: new Date().toISOString(),
+          },
+          blob: file,
+        });
+      }
+
+      if (isResubmit && editingApp) {
+        const baseAttachments = editingApp.attachments.filter(
+          (a) => !removedAttachmentIds.includes(a.id)
+        );
+        const liveValues = Object.values(liveUploadedAttachments).filter(
+          (a): a is AttachmentMeta => Boolean(a) && !removedAttachmentIds.includes(a.id)
+        );
+        let mergedAttachments: AttachmentMeta[] = [...baseAttachments];
+        for (const live of liveValues) {
+          if (mergedAttachments.some((a) => a.id === live.id)) continue;
+          if (live.category !== 'DOKUMEN_OPSIONAL') {
+            mergedAttachments = mergedAttachments.filter((a) => a.category !== live.category);
+          }
+          mergedAttachments.push(live);
+        }
+        for (const entry of pendingAttachments) {
+          if (entry.meta.category !== 'DOKUMEN_OPSIONAL') {
+            mergedAttachments = mergedAttachments.filter((a) => a.category !== entry.meta.category);
+          }
+          mergedAttachments.push(entry.meta);
+        }
+
+        saved = await resubmitPermohonan(
+          user,
+          editingApp.id,
+          {
+            applicantName: effectiveName,
+            applicantNik: applicantNik.trim() || formData.nik || undefined,
+            applicantPhone: applicantPhone.trim(),
+            rt,
+            rw,
+            lingkungan,
+            formData: submitFormData,
+            familyMembers: submitFamilyMembers,
+            declarationAccepted: true,
+          },
+          {
+            attachments: mergedAttachments,
+            newAttachmentBlobs: pendingAttachments.map((entry) => ({
+              id: entry.meta.id,
+              blob: entry.blob,
+            })),
+          }
+        );
+      } else {
+        saved = await createPermohonan(
+          user,
+          {
+            letterCode,
+            letterTitle: currentDef.fullName,
+            f13SubType: currentDef.hasF13SubTypes ? f13SubType : undefined,
+            applicantName: effectiveName,
+            applicantNik: applicantNik.trim() || formData.nik || undefined,
+            applicantPhone: applicantPhone.trim(),
+            rt,
+            rw,
+            lingkungan,
+            assignedSignatoryId,
+            assignedSupervisorUsername: assignedSupervisorUsername || undefined,
+            formData: submitFormData,
+            familyMembers: submitFamilyMembers,
+            declarationAccepted: true,
+          },
+          { pendingAttachments }
+        );
       }
 
       onSaved(saved);
@@ -1012,7 +1046,23 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                 : 'Ajukan Permohonan Surat Baru'}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              {isStaffEntry && !isResubmit
+              {isResubmit && editingApp
+                ? (() => {
+                    const rawRole = String(editingApp.rejectedByRole || '').trim();
+                    const target =
+                      rawRole === 'RT' || editingApp.status === 'REJECTED_BY_RT'
+                        ? 'Ketua RT'
+                        : rawRole === 'RW' || editingApp.status === 'REJECTED_BY_RW'
+                        ? 'Ketua RW'
+                        : rawRole === 'FRONT_OFFICE' || editingApp.status === 'REJECTED_BY_FO'
+                        ? 'Front Office'
+                        : rawRole === 'SUPERVISOR' ||
+                          editingApp.status === 'REJECTED_BY_SUPERVISOR'
+                        ? 'Supervisor'
+                        : 'pihak verifikator sebelumnya';
+                    return `Setelah disimpan, berkas akan langsung diteruskan kembali ke ${target} untuk diverifikasi ulang.`;
+                  })()
+                : isStaffEntry
                 ? 'Permohonan dari Front Office langsung diteruskan ke Supervisor / Pejabat Penandatangan yang dipilih.'
                 : 'Permohonan warga akan diverifikasi berjenjang mulai dari Ketua RT → Ketua RW → Front Office → Supervisor.'}
             </p>
@@ -1028,6 +1078,37 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
 
         {/* Body */}
         <form onSubmit={handleSubmit} className="overflow-y-auto flex-1 p-6 space-y-6">
+          {isResubmit && editingApp && editingApp.status.startsWith('REJECTED') && (
+            <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-300 text-xs text-amber-900 space-y-1">
+              {(() => {
+                const rawRole = String(editingApp.rejectedByRole || '').trim();
+                const rejector =
+                  rawRole === 'RT' || editingApp.status === 'REJECTED_BY_RT'
+                    ? 'Ketua RT'
+                    : rawRole === 'RW' || editingApp.status === 'REJECTED_BY_RW'
+                    ? 'Ketua RW'
+                    : rawRole === 'FRONT_OFFICE' || editingApp.status === 'REJECTED_BY_FO'
+                    ? 'Front Office'
+                    : rawRole === 'SUPERVISOR' || editingApp.status === 'REJECTED_BY_SUPERVISOR'
+                    ? 'Supervisor'
+                    : 'Verifikator';
+                return (
+                  <>
+                    <div className="font-bold">Catatan Perbaikan dari {rejector}</div>
+                    <p className="leading-relaxed whitespace-pre-wrap break-words">
+                      {editingApp.rejectionReason?.trim() ||
+                        'Silakan periksa kembali data isian dan dokumen lampiran Anda sebelum mengajukan ulang.'}
+                    </p>
+                    <p className="text-[11px] text-amber-800">
+                      Berkas hasil perbaikan akan langsung dikirim kembali ke{' '}
+                      <strong>{rejector}</strong> tanpa mengulang dari tahap sebelumnya.
+                    </p>
+                  </>
+                );
+              })()}
+            </div>
+          )}
+
           {error && (
             <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
               {error}
@@ -2331,9 +2412,24 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
               {ATTACHMENT_CATEGORIES.map((cat) => {
                 const info = getAttachmentInfo(cat, letterCode);
                 const picked = pendingFiles[cat];
-                const existing =
-                  liveUploadedAttachments[cat] ||
-                  editingApp?.attachments.find((a) => a.category === cat);
+                const liveAtt = liveUploadedAttachments[cat];
+                const activeExistingList = [
+                  ...(editingApp?.attachments || []).filter(
+                    (a) => a.category === cat && !removedAttachmentIds.includes(a.id)
+                  ),
+                ];
+                if (
+                  liveAtt &&
+                  !removedAttachmentIds.includes(liveAtt.id) &&
+                  !activeExistingList.some((a) => a.id === liveAtt.id)
+                ) {
+                  if (cat !== 'DOKUMEN_OPSIONAL') {
+                    activeExistingList.splice(0, activeExistingList.length, liveAtt);
+                  } else {
+                    activeExistingList.push(liveAtt);
+                  }
+                }
+                const existing = activeExistingList[activeExistingList.length - 1];
                 const hasFile = Boolean(picked || existing);
                 const isDragOver = dragOverCat === cat;
                 const feedback = uploadFeedback?.cat === cat ? uploadFeedback : null;
@@ -2467,26 +2563,108 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                         </>
                       )}
                       {picked && (
-                        <button
-                          type="button"
-                          onClick={() => openPickedPreview(cat, picked)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          Lihat Dokumen
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openPickedPreview(cat, picked)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            Lihat Dokumen
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPendingFiles((prev) => {
+                                const next = { ...prev };
+                                delete next[cat];
+                                return next;
+                              });
+                              showUploadFeedback(cat, 'Pilihan file dibatalkan.');
+                            }}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+                            title="Hapus file yang baru dipilih"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Hapus
+                          </button>
+                        </>
                       )}
                       {!picked && existing && (
-                        <button
-                          type="button"
-                          onClick={() => openExistingPreview(cat, existing)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          Lihat Dokumen
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openExistingPreview(cat, existing)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            Lihat Dokumen
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRemovedAttachmentIds((prev) =>
+                                prev.includes(existing.id) ? prev : [...prev, existing.id]
+                              );
+                              if (liveUploadedAttachments[cat]?.id === existing.id) {
+                                setLiveUploadedAttachments((prev) => {
+                                  const next = { ...prev };
+                                  delete next[cat];
+                                  return next;
+                                });
+                              }
+                              showUploadFeedback(
+                                cat,
+                                "Lampiran dihapus dari daftar. Klik 'Simpan & Ajukan Ulang' untuk menyimpan."
+                              );
+                            }}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+                            title="Hapus lampiran ini"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Hapus
+                          </button>
+                        </>
                       )}
                     </div>
+                    {cat === 'DOKUMEN_OPSIONAL' && activeExistingList.length > 1 && (
+                      <ul className="pl-8 pt-1 space-y-1.5">
+                        {activeExistingList.slice(0, -1).map((extraAtt) => (
+                          <li
+                            key={extraAtt.id}
+                            className="flex items-center justify-between gap-2 text-[11px] bg-white border border-slate-200 rounded-md px-2.5 py-1.5"
+                          >
+                            <span className="truncate text-slate-700">
+                              {extraAtt.originalName} ({Math.max(1, Math.round(extraAtt.sizeBytes / 1024))} KB)
+                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => openExistingPreview(cat, extraAtt)}
+                                className="px-2 py-0.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100"
+                              >
+                                Lihat
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRemovedAttachmentIds((prev) =>
+                                    prev.includes(extraAtt.id) ? prev : [...prev, extraAtt.id]
+                                  );
+                                  showUploadFeedback(
+                                    cat,
+                                    "Lampiran tambahan dihapus. Klik 'Simpan & Ajukan Ulang' untuk menyimpan."
+                                  );
+                                }}
+                                className="px-2 py-0.5 text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100"
+                              >
+                                Hapus
+                              </button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 );
               })}
@@ -2574,7 +2752,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
               {submitting
                 ? 'Menyimpan...'
                 : isResubmit
-                ? 'Kirim Perbaikan Permohonan'
+                ? 'Simpan & Ajukan Ulang'
                 : 'Kirim Permohonan'}
             </button>
           </div>

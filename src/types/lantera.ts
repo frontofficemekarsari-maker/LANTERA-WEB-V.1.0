@@ -116,6 +116,7 @@ export interface LetterApplication {
   status: ApplicationStatus;
   source: 'WARGA' | 'FRONT_OFFICE';
   assignedSignatoryId: SignatoryId;
+  hasAssignedSignatory?: boolean;
   assignedSupervisorUsername?: string;
   declarationAccepted: boolean;
   declarationTimestamp: string;

@@ -345,6 +345,116 @@
         "updatedAt"
       ]
     },
+    "LampiranFile": {
+      "title": "LampiranFile",
+      "description": "Persisted uploaded/scanned attachment payload stored under permohonan/{applicationId}/lampiran_files/{attachmentId} so all authorized roles and devices can view/download documents.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "applicationId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "originalName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "chunkCount": {
+          "type": "number"
+        },
+        "dataBase64": {
+          "type": "string",
+          "maxLength": 700000
+        },
+        "uploadedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "applicationId",
+        "originalName",
+        "mimeType",
+        "sizeBytes",
+        "chunkCount",
+        "dataBase64",
+        "uploadedByUid",
+        "createdAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LampiranFileChunk": {
+      "title": "LampiranFileChunk",
+      "description": "Ordered Base64 chunk document for attachments exceeding 600 KB Base64.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "applicationId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "attachmentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "index": {
+          "type": "number"
+        },
+        "dataBase64": {
+          "type": "string",
+          "maxLength": 700000
+        },
+        "uploadedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "applicationId",
+        "attachmentId",
+        "index",
+        "dataBase64",
+        "uploadedByUid",
+        "createdAt"
+      ]
+    },
     "RekapPelayanan": {
       "title": "RekapPelayanan",
       "description": "Aggregated service recap summary documents for daily, monthly, and total counters.",
@@ -531,6 +641,14 @@
     "/permohonan/{applicationId}": {
       "schema": { "$ref": "#/entities/PermohonanSurat" },
       "description": "Transaction collection of letter applications during trial period until 01 Januari 2027."
+    },
+    "/permohonan/{applicationId}/lampiran_files/{attachmentId}": {
+      "schema": { "$ref": "#/entities/LampiranFile" },
+      "description": "Persisted uploaded/scanned attachment payloads accessible to all roles authorized to read the parent application."
+    },
+    "/permohonan/{applicationId}/lampiran_files/{attachmentId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/LampiranFileChunk" },
+      "description": "Ordered Base64 chunks for attachments larger than 600 KB Base64."
     },
     "/rekap/{rekapId}": {
       "schema": { "$ref": "#/entities/RekapPelayanan" },

@@ -35,6 +35,14 @@ import type {
   VerificationLogEntry,
 } from '../types/lantera';
 import {
+  base64ToBlob,
+  blobToBase64,
+  joinBase64Chunks,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENT_CHUNKS,
+  splitBase64IntoChunks,
+} from './attachmentEncoding';
+import {
   auth,
   db,
   handleFirestoreError,
@@ -46,6 +54,8 @@ import {
 export const COLLECTION_PETUGAS = 'petugas';
 export const COLLECTION_SUPERVISORS = 'supervisors';
 export const COLLECTION_PERMOHONAN = 'permohonan';
+export const COLLECTION_LAMPIRAN_FILES = 'lampiran_files';
+export const COLLECTION_LAMPIRAN_CHUNKS = 'chunks';
 export const COLLECTION_REKAP = 'rekap';
 export const COLLECTION_LOG = 'log_aktivitas';
 export const COLLECTION_COUNTERS = 'counters';
@@ -82,6 +92,237 @@ export function cacheLocalAttachmentBlob(appId: string, attId: string, blob: Blo
 
 export function getLocalAttachmentBlob(appId: string, attId: string): Blob | null {
   return memoryAttachmentBlobs.get(`${appId}:${attId}`) || null;
+}
+
+function isFirestorePermissionError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = String((err as { code?: unknown }).code || '').toLowerCase();
+  const msg = String((err as { message?: unknown }).message || '').toLowerCase();
+  return code === 'permission-denied' || msg.includes('missing or insufficient permissions');
+}
+
+function isValidAttachmentId(id: string): boolean {
+  return id.length >= 1 && id.length <= 128 && VALID_ID_RE.test(id);
+}
+
+/**
+ * Persists an uploaded/scanned attachment Blob into Firestore under
+ * `permohonan/{appId}/lampiran_files/{attId}` (splitting payloads > 600 KB base64
+ * into ordered `chunks/{index}` documents so files up to 5 MB stay well below
+ * Firestore's 1 MiB document size limit).
+ */
+export async function saveAttachmentBlobToFirestore(
+  appId: string,
+  meta: AttachmentMeta,
+  blob: Blob
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Sesi login tidak ditemukan. Silakan masuk ulang sebelum mengunggah dokumen.');
+  }
+  if (!isValidAttachmentId(appId) || !isValidAttachmentId(meta.id)) {
+    throw new Error('ID berkas lampiran tidak valid.');
+  }
+  if (blob.size <= 0) {
+    throw new Error(`File "${meta.originalName}" kosong dan tidak dapat diunggah.`);
+  }
+  if (blob.size > MAX_ATTACHMENT_BYTES) {
+    throw new Error(`Ukuran file "${meta.originalName}" melebihi batas maksimal 5 MB.`);
+  }
+
+  const base64 = await blobToBase64(blob);
+  const chunks = splitBase64IntoChunks(base64);
+  if (chunks.length === 0) {
+    throw new Error(`Gagal memproses isi file "${meta.originalName}".`);
+  }
+  if (chunks.length > MAX_ATTACHMENT_CHUNKS) {
+    throw new Error(`Ukuran file "${meta.originalName}" terlalu besar untuk disimpan ke cloud.`);
+  }
+
+  const nowIso = new Date().toISOString();
+  const mimeType = safeStr(meta.mimeType || blob.type || 'application/octet-stream', 80);
+  const originalName = safeStr(meta.originalName || 'lampiran', 160);
+  const fileDocRef = doc(db, COLLECTION_PERMOHONAN, appId, COLLECTION_LAMPIRAN_FILES, meta.id);
+  const filePath = `${COLLECTION_PERMOHONAN}/${appId}/${COLLECTION_LAMPIRAN_FILES}/${meta.id}`;
+
+  const payload = {
+    id: meta.id,
+    applicationId: appId,
+    originalName,
+    mimeType,
+    sizeBytes: blob.size,
+    chunkCount: chunks.length,
+    dataBase64: chunks.length === 1 ? chunks[0] : '',
+    uploadedByUid: uid,
+    createdAtIso: nowIso,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (chunks.length === 1) {
+      await setDoc(fileDocRef, payload);
+    } else {
+      const batch = writeBatch(db);
+      batch.set(fileDocRef, payload);
+      chunks.forEach((chunkData, idx) => {
+        const chunkRef = doc(
+          db,
+          COLLECTION_PERMOHONAN,
+          appId,
+          COLLECTION_LAMPIRAN_FILES,
+          meta.id,
+          COLLECTION_LAMPIRAN_CHUNKS,
+          String(idx)
+        );
+        batch.set(chunkRef, {
+          id: String(idx),
+          applicationId: appId,
+          attachmentId: meta.id,
+          index: idx,
+          dataBase64: chunkData,
+          uploadedByUid: uid,
+          createdAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+    }
+  } catch (error) {
+    if (isFirestorePermissionError(error)) {
+      throw new Error(
+        `Tidak memiliki izin untuk menyimpan lampiran "${originalName}". Pastikan akun Anda sesuai.`
+      );
+    }
+    handleFirestoreError(error, OperationType.WRITE, filePath);
+  }
+
+  cacheLocalAttachmentBlob(appId, meta.id, blob);
+}
+
+/**
+ * Loads an attachment Blob from the in-memory cache first, then from Firestore
+ * `permohonan/{appId}/lampiran_files/{attId}` (reassembling chunks if needed).
+ * Returns `null` when the file document does not exist in Firestore (legacy ticket).
+ */
+export async function loadAttachmentBlob(
+  appId: string,
+  attId: string,
+  fallbackMimeType?: string
+): Promise<Blob | null> {
+  const cached = getLocalAttachmentBlob(appId, attId);
+  if (cached) return cached;
+
+  if (!isValidAttachmentId(appId) || !isValidAttachmentId(attId)) {
+    return null;
+  }
+
+  const fileDocRef = doc(db, COLLECTION_PERMOHONAN, appId, COLLECTION_LAMPIRAN_FILES, attId);
+  let snap;
+  try {
+    snap = await getDoc(fileDocRef);
+  } catch (error) {
+    if (isFirestorePermissionError(error)) {
+      throw new Error('Anda tidak memiliki izin untuk membuka dokumen lampiran ini.');
+    }
+    throw new Error('Gagal memuat dokumen lampiran dari server. Silakan coba lagi.');
+  }
+
+  if (!snap.exists()) {
+    return null;
+  }
+
+  const data = snap.data() as Record<string, unknown>;
+  const mimeType = safeStr(
+    data.mimeType || fallbackMimeType || 'application/octet-stream',
+    80
+  );
+  const chunkCount =
+    typeof data.chunkCount === 'number' && Number.isFinite(data.chunkCount)
+      ? Math.floor(data.chunkCount)
+      : 1;
+
+  let base64 = '';
+  if (chunkCount <= 1) {
+    base64 = typeof data.dataBase64 === 'string' ? data.dataBase64 : '';
+  } else {
+    try {
+      const chunkRefs = Array.from({ length: chunkCount }, (_, idx) =>
+        doc(
+          db,
+          COLLECTION_PERMOHONAN,
+          appId,
+          COLLECTION_LAMPIRAN_FILES,
+          attId,
+          COLLECTION_LAMPIRAN_CHUNKS,
+          String(idx)
+        )
+      );
+      const chunkSnaps = await Promise.all(chunkRefs.map((ref) => getDoc(ref)));
+      const parts: string[] = [];
+      for (let i = 0; i < chunkSnaps.length; i += 1) {
+        const cSnap = chunkSnaps[i];
+        if (!cSnap.exists()) {
+          throw new Error(`Bagian dokumen (${i + 1}/${chunkCount}) tidak ditemukan.`);
+        }
+        const cData = cSnap.data() as Record<string, unknown>;
+        parts.push(typeof cData.dataBase64 === 'string' ? cData.dataBase64 : '');
+      }
+      base64 = joinBase64Chunks(parts);
+    } catch (error) {
+      if (isFirestorePermissionError(error)) {
+        throw new Error('Anda tidak memiliki izin untuk membuka bagian dokumen lampiran ini.');
+      }
+      if (error instanceof Error) throw error;
+      throw new Error('Gagal menggabungkan bagian dokumen lampiran dari server.');
+    }
+  }
+
+  if (!base64) {
+    return null;
+  }
+
+  const blob = base64ToBlob(base64, mimeType);
+  cacheLocalAttachmentBlob(appId, attId, blob);
+  return blob;
+}
+
+/**
+ * Deletes all Firestore attachment file documents (and their chunks) for an application.
+ * Called strictly by Admin operations before deleting the parent `permohonan` document.
+ */
+async function deleteAttachmentFilesForApplication(appId: string): Promise<void> {
+  if (!isValidAttachmentId(appId)) return;
+  try {
+    const filesCol = collection(db, COLLECTION_PERMOHONAN, appId, COLLECTION_LAMPIRAN_FILES);
+    const filesSnap = await getDocs(query(filesCol, limit(100)));
+    for (const fileDoc of filesSnap.docs) {
+      const data = fileDoc.data() as Record<string, unknown>;
+      const chunkCount =
+        typeof data.chunkCount === 'number' && Number.isFinite(data.chunkCount)
+          ? Math.floor(data.chunkCount)
+          : 1;
+      const batch = writeBatch(db);
+      if (chunkCount > 1) {
+        const chunksCol = collection(
+          db,
+          COLLECTION_PERMOHONAN,
+          appId,
+          COLLECTION_LAMPIRAN_FILES,
+          fileDoc.id,
+          COLLECTION_LAMPIRAN_CHUNKS
+        );
+        const chunksSnap = await getDocs(query(chunksCol, limit(100)));
+        for (const cDoc of chunksSnap.docs) {
+          batch.delete(cDoc.ref);
+        }
+      }
+      batch.delete(fileDoc.ref);
+      await batch.commit();
+      memoryAttachmentBlobs.delete(`${appId}:${fileDoc.id}`);
+    }
+  } catch (err) {
+    console.warn(`Failed cleaning lampiran_files for ${appId}:`, err);
+  }
 }
 
 function makeDocId(prefix: string): string {
@@ -649,11 +890,22 @@ export async function createPermohonan(
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 
-  // Cache local file blobs for immediate preview / merged PDF export
+  // Persist attachment blobs to Firestore subcollection so every authorized role/device can view them
+  const failedUploads: string[] = [];
   for (const entry of pendingEntries) {
-    if (entry.blob) {
-      cacheLocalAttachmentBlob(id, entry.meta.id, entry.blob);
+    if (!entry.blob) continue;
+    cacheLocalAttachmentBlob(id, entry.meta.id, entry.blob);
+    try {
+      await saveAttachmentBlobToFirestore(id, entry.meta, entry.blob);
+    } catch (uploadErr) {
+      console.warn(`Attachment upload failed for ${entry.meta.originalName}:`, uploadErr);
+      failedUploads.push(entry.meta.originalName || entry.meta.category);
     }
+  }
+  if (failedUploads.length > 0) {
+    throw new Error(
+      `Permohonan ${ticketNumber} tercatat, tetapi unggahan dokumen berikut gagal disimpan ke cloud: ${failedUploads.join(', ')}. Silakan buka kembali atau hubungi Front Office untuk mengunggah ulang.`
+    );
   }
 
   await Promise.allSettled([
@@ -753,17 +1005,27 @@ export async function resubmitPermohonan(
     updatePayload.attachments = sanitizeAttachments(options.attachments);
   }
 
+  // Persist newly attached blobs BEFORE updating parent metadata so references never dangle
+  if (options?.newAttachmentBlobs?.length) {
+    const metaById = new Map((options.attachments || []).map((a) => [a.id, a]));
+    for (const entry of options.newAttachmentBlobs) {
+      const meta = metaById.get(entry.id) || {
+        id: entry.id,
+        category: 'DOKUMEN_OPSIONAL' as const,
+        originalName: entry.blob instanceof File ? entry.blob.name : 'lampiran',
+        mimeType: entry.blob.type || 'application/octet-stream',
+        sizeBytes: entry.blob.size,
+        uploadedAt: nowIso,
+      };
+      await saveAttachmentBlobToFirestore(id, meta, entry.blob);
+    }
+  }
+
   const path = `${COLLECTION_PERMOHONAN}/${id}`;
   try {
     await updateDoc(doc(db, COLLECTION_PERMOHONAN, id), updatePayload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
-  }
-
-  if (options?.newAttachmentBlobs?.length) {
-    for (const entry of options.newAttachmentBlobs) {
-      cacheLocalAttachmentBlob(id, entry.id, entry.blob);
-    }
   }
 
   await Promise.allSettled([
@@ -791,11 +1053,11 @@ export async function addPermohonanAttachmentMeta(
   meta: AttachmentMeta,
   blob?: Blob
 ): Promise<AttachmentMeta> {
-  if (blob) {
-    cacheLocalAttachmentBlob(appId, meta.id, blob);
-  }
   const existing = await getPermohonanById(appId);
   if (!existing) throw new Error('Berkas permohonan tidak ditemukan.');
+  if (blob) {
+    await saveAttachmentBlobToFirestore(appId, meta, blob);
+  }
   const filtered =
     meta.category === 'DOKUMEN_OPSIONAL'
       ? existing.attachments
@@ -1154,6 +1416,7 @@ export async function savePermohonanDriveArchive(
 
 export async function deletePermohonan(admin: SessionUser, id: string): Promise<void> {
   const path = `${COLLECTION_PERMOHONAN}/${id}`;
+  await deleteAttachmentFilesForApplication(id);
   try {
     await deleteDoc(doc(db, COLLECTION_PERMOHONAN, id));
   } catch (error) {
@@ -1482,6 +1745,11 @@ async function deleteCollectionInBatches(colName: string): Promise<number> {
   while (true) {
     const snap = await getDocs(query(collection(db, colName), limit(400)));
     if (snap.empty) break;
+    if (colName === COLLECTION_PERMOHONAN) {
+      for (const d of snap.docs) {
+        await deleteAttachmentFilesForApplication(d.id);
+      }
+    }
     const batch = writeBatch(db);
     for (const d of snap.docs) {
       batch.delete(d.ref);

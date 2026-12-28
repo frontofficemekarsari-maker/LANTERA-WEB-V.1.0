@@ -20,11 +20,11 @@ import {
   STATUS_PERKAWINAN_OPTIONS,
   WARGA_DECLARATION_TEXT,
 } from '../constants/lantera';
-import { api } from '../lib/api';
+import { api, getSessionToken } from '../lib/api';
 import {
   addPermohonanAttachmentMeta,
   createPermohonan,
-  getLocalAttachmentBlob,
+  loadAttachmentBlob,
   resubmitPermohonan,
 } from '../lib/firestoreDb';
 import { CameraCaptureModal } from './CameraCaptureModal';
@@ -745,21 +745,28 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
   const openExistingPreview = async (cat: AttachmentCategory, att: AttachmentMeta) => {
     if (!editingApp) return;
     try {
-      const cached = getLocalAttachmentBlob(editingApp.id, att.id);
-      const blob = cached || (await api.fetchAttachmentBlob(editingApp.id, att.id));
+      let blob = await loadAttachmentBlob(editingApp.id, att.id, att.mimeType);
+      if (!blob && getSessionToken()) {
+        blob = await api.fetchAttachmentBlob(editingApp.id, att.id).catch(() => null);
+      }
+      if (!blob) {
+        throw new Error(
+          'Dokumen ini diunggah sebelum penyimpanan cloud aktif sehingga tidak dapat dipratinjau. Silakan unggah ulang file tersebut.'
+        );
+      }
       if (previewDoc?.url) URL.revokeObjectURL(previewDoc.url);
       const url = URL.createObjectURL(blob);
       setPreviewDoc({
         title: getAttachmentInfo(cat, letterCode).label,
         fileName: att.originalName,
-        mimeType: att.mimeType,
+        mimeType: blob.type || att.mimeType,
         url,
       });
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : 'Lampiran hanya tersedia pada sesi pengunggahan atau arsip Google Drive.'
+          : 'Gagal memuat pratinjau dokumen lampiran.'
       );
     }
   };

@@ -6,6 +6,7 @@ import {
   Eye,
   FileText,
   HardDriveUpload,
+  Loader2,
   MessageCircle,
   Printer,
   ShieldAlert,
@@ -29,12 +30,12 @@ import {
   SIGNATORY_LIST,
   STATUS_LABELS,
 } from '../constants/lantera';
-import { api } from '../lib/api';
+import { api, getSessionToken } from '../lib/api';
 import { getGoogleDriveAccessToken } from '../lib/firebase';
 import {
   bypassPermohonan,
   deletePermohonan,
-  getLocalAttachmentBlob,
+  loadAttachmentBlob,
   markPermohonanPrinted,
   savePermohonanDriveArchive,
   verifyPermohonan,
@@ -275,6 +276,7 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
   const [bypassReason, setBypassReason] = useState('');
 
   const [busy, setBusy] = useState(false);
+  const [loadingAttId, setLoadingAttId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [previewDoc, setPreviewDoc] = useState<{
@@ -549,14 +551,35 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
     }
   };
 
-  const handleOpenAttachment = async (attId: string, fileName: string) => {
+  const resolveAttachmentBlob = async (attId: string, mimeType?: string): Promise<Blob> => {
+    const cloudBlob = await loadAttachmentBlob(application.id, attId, mimeType);
+    if (cloudBlob) return cloudBlob;
+
+    if (getSessionToken()) {
+      try {
+        return await api.fetchAttachmentBlob(application.id, attId);
+      } catch {
+        // Fall through to clear legacy message below
+      }
+    }
+
+    throw new Error(
+      application.drivePdfUrl
+        ? 'Dokumen ini diunggah sebelum penyimpanan cloud aktif. Silakan buka arsip melalui tombol "Buka di Drive".'
+        : 'Dokumen ini diunggah sebelum penyimpanan cloud aktif sehingga file aslinya tidak tersimpan di server. Silakan minta pemohon atau Front Office mengunggah ulang dokumen tersebut.'
+    );
+  };
+
+  const handleOpenAttachment = async (att: AttachmentMeta) => {
+    if (loadingAttId) return;
+    setLoadingAttId(att.id);
+    setNotice(null);
     try {
-      const cached = getLocalAttachmentBlob(application.id, attId);
-      const blob = cached || (await api.fetchAttachmentBlob(application.id, attId));
+      const blob = await resolveAttachmentBlob(att.id, att.mimeType);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = fileName;
+      a.download = att.originalName;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -564,34 +587,34 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
     } catch (err) {
       setNotice({
         type: 'err',
-        text:
-          err instanceof Error
-            ? err.message
-            : 'Lampiran hanya tersedia pada sesi pengunggahan atau arsip Google Drive.',
+        text: err instanceof Error ? err.message : 'Gagal mengunduh berkas lampiran.',
       });
+    } finally {
+      setLoadingAttId(null);
     }
   };
 
   const handlePreviewAttachment = async (att: AttachmentMeta) => {
+    if (loadingAttId) return;
+    setLoadingAttId(att.id);
+    setNotice(null);
     try {
-      const cached = getLocalAttachmentBlob(application.id, att.id);
-      const blob = cached || (await api.fetchAttachmentBlob(application.id, att.id));
+      const blob = await resolveAttachmentBlob(att.id, att.mimeType);
       if (previewDoc?.url) URL.revokeObjectURL(previewDoc.url);
       const url = URL.createObjectURL(blob);
       setPreviewDoc({
         title: getAttachmentInfo(att.category, application.letterCode)?.label || att.category,
         fileName: att.originalName,
-        mimeType: att.mimeType,
+        mimeType: blob.type || att.mimeType,
         url,
       });
     } catch (err) {
       setNotice({
         type: 'err',
-        text:
-          err instanceof Error
-            ? err.message
-            : 'Pratinjau lampiran hanya tersedia pada sesi pengunggahan atau arsip Google Drive.',
+        text: err instanceof Error ? err.message : 'Gagal memuat pratinjau berkas lampiran.',
       });
+    } finally {
+      setLoadingAttId(null);
     }
   };
 
@@ -875,7 +898,7 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                   )}
                 </div>
               </div>
-              <div className="overflow-x-auto -mx-2 px-2">
+              <div className="overflow-x-auto -mx-2 px-2 print:overflow-visible print:m-0 print:p-0">
                 <OfficialLetterPreview application={application} />
               </div>
             </div>
@@ -1214,16 +1237,22 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                           <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
+                              disabled={loadingAttId === att.id}
                               onClick={() => handlePreviewAttachment(att)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 whitespace-nowrap"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 disabled:opacity-60 whitespace-nowrap"
                             >
-                              <Eye className="w-3.5 h-3.5" />
-                              Lihat
+                              {loadingAttId === att.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Eye className="w-3.5 h-3.5" />
+                              )}
+                              {loadingAttId === att.id ? 'Memuat...' : 'Lihat'}
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleOpenAttachment(att.id, att.originalName)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 rounded-md hover:bg-blue-100 whitespace-nowrap"
+                              disabled={loadingAttId === att.id}
+                              onClick={() => handleOpenAttachment(att)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 rounded-md hover:bg-blue-100 disabled:opacity-60 whitespace-nowrap"
                             >
                               <Download className="w-3.5 h-3.5" />
                               Unduh

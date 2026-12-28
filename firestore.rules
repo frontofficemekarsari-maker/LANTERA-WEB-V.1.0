@@ -511,6 +511,85 @@ service cloud.firestore {
         petugasData().get('role', '') in roles;
     }
 
+    function permohonanPath(applicationId) {
+      return /databases/$(database)/documents/permohonan/$(applicationId);
+    }
+
+    function isValidLampiranFile(data) {
+      return data.keys().hasAll([
+          'id', 'applicationId', 'originalName', 'mimeType',
+          'sizeBytes', 'chunkCount', 'dataBase64', 'uploadedByUid',
+          'createdAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'applicationId', 'originalName', 'mimeType',
+          'sizeBytes', 'chunkCount', 'dataBase64', 'uploadedByUid',
+          'createdAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.applicationId) &&
+        data.originalName is string && data.originalName.size() >= 1 && data.originalName.size() <= 160 &&
+        data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 80 &&
+        data.sizeBytes is number && data.sizeBytes >= 1 && data.sizeBytes <= 5242880 &&
+        data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 20 &&
+        data.dataBase64 is string && data.dataBase64.size() <= 700000 &&
+        (
+          (data.chunkCount == 1 && data.dataBase64.size() >= 1) ||
+          (data.chunkCount > 1 && data.dataBase64.size() == 0)
+        ) &&
+        data.uploadedByUid is string && data.uploadedByUid.size() >= 1 && data.uploadedByUid.size() <= 128 &&
+        data.createdAtIso is string && data.createdAtIso.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLampiranChunk(data) {
+      return data.keys().hasAll([
+          'id', 'applicationId', 'attachmentId', 'index',
+          'dataBase64', 'uploadedByUid', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'applicationId', 'attachmentId', 'index',
+          'dataBase64', 'uploadedByUid', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.applicationId) &&
+        isValidId(data.attachmentId) &&
+        data.index is number && data.index >= 0 && data.index < 20 &&
+        data.dataBase64 is string && data.dataBase64.size() >= 1 && data.dataBase64.size() <= 700000 &&
+        data.uploadedByUid is string && data.uploadedByUid.size() >= 1 && data.uploadedByUid.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function canReadPermohonanParentData(parentData) {
+      return isEmailAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (isVerified() && parentData.applicantUid == request.auth.uid) ||
+        (hasPetugasDoc() && canReadAsPetugas(petugasData(), parentData));
+    }
+
+    function canWriteLampiranParentData(parentData) {
+      return isEmailAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (isVerified() && parentData.applicantUid == request.auth.uid) ||
+        (hasPetugasDoc() &&
+          petugasData().get('active', false) == true && (
+            petugasData().get('role', '') == 'ADMIN' ||
+            (petugasData().get('role', '') == 'FRONT_OFFICE' && (
+              parentData.get('source', '') == 'FRONT_OFFICE' ||
+              parentData.get('applicantUid', '') == request.auth.uid ||
+              parentData.get('status', '') in [
+                'SUBMITTED_TO_FO',
+                'SUBMITTED_TO_SUPERVISOR',
+                'READY_TO_PRINT',
+                'COMPLETED',
+                'REJECTED_BY_FO',
+                'REJECTED_BY_SUPERVISOR'
+              ]
+            ))
+          ));
+    }
+
     // 8. Permohonan Surat (Transaction — trial period until 01 Januari 2027)
     match /permohonan/{applicationId} {
       allow get: if isSignedIn() && isValidId(applicationId) && (
@@ -585,6 +664,80 @@ service cloud.firestore {
         );
 
       allow delete: if (isEmailAdmin() || isAdmin()) && isValidId(applicationId);
+
+      // 8a. Persisted Attachment Payloads (accessible to all roles authorized to read parent permohonan)
+      match /lampiran_files/{attachmentId} {
+        allow get: if isSignedIn() && isValidId(applicationId) && isValidId(attachmentId) &&
+          exists(permohonanPath(applicationId)) &&
+          canReadPermohonanParentData(get(permohonanPath(applicationId)).data);
+
+        allow list: if isSignedIn() && isValidId(applicationId) && (
+          isEmailAdmin() || isAdmin()
+        );
+
+        allow create: if isSignedIn() &&
+          isValidId(applicationId) &&
+          isValidId(attachmentId) &&
+          exists(permohonanPath(applicationId)) &&
+          canWriteLampiranParentData(get(permohonanPath(applicationId)).data) &&
+          isValidLampiranFile(incoming()) &&
+          incoming().id == attachmentId &&
+          incoming().applicationId == applicationId &&
+          incoming().uploadedByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isSignedIn() &&
+          isValidId(applicationId) &&
+          isValidId(attachmentId) &&
+          exists(permohonanPath(applicationId)) &&
+          canWriteLampiranParentData(get(permohonanPath(applicationId)).data) &&
+          isValidLampiranFile(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().applicationId == existing().applicationId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time;
+
+        allow delete: if (isEmailAdmin() || isAdmin()) &&
+          isValidId(applicationId) &&
+          isValidId(attachmentId);
+
+        // 8b. Ordered Base64 Chunks for large attachments (> 600 KB Base64)
+        match /chunks/{chunkId} {
+          allow get: if isSignedIn() &&
+            isValidId(applicationId) &&
+            isValidId(attachmentId) &&
+            isValidId(chunkId) &&
+            exists(permohonanPath(applicationId)) &&
+            canReadPermohonanParentData(get(permohonanPath(applicationId)).data);
+
+          allow list: if isSignedIn() &&
+            isValidId(applicationId) &&
+            isValidId(attachmentId) && (
+              isEmailAdmin() || isAdmin()
+            );
+
+          allow create: if isSignedIn() &&
+            isValidId(applicationId) &&
+            isValidId(attachmentId) &&
+            isValidId(chunkId) &&
+            exists(permohonanPath(applicationId)) &&
+            canWriteLampiranParentData(get(permohonanPath(applicationId)).data) &&
+            isValidLampiranChunk(incoming()) &&
+            incoming().id == chunkId &&
+            incoming().applicationId == applicationId &&
+            incoming().attachmentId == attachmentId &&
+            incoming().uploadedByUid == request.auth.uid &&
+            incoming().createdAt == request.time;
+
+          allow update: if false;
+
+          allow delete: if (isEmailAdmin() || isAdmin()) &&
+            isValidId(applicationId) &&
+            isValidId(attachmentId) &&
+            isValidId(chunkId);
+        }
+      }
     }
 
     // 9. Rekap Pelayanan (Transaction — aggregated stats, resettable by Admin)

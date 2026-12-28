@@ -104,13 +104,49 @@
     width: 210mm !important;
     max-width: 210mm !important;
     min-height: 0 !important;
+    overflow: visible !important;
     background: #ffffff !important;
   }
   .official-letter-sheet-f4 {
     page: f4-landscape;
     width: 330mm !important;
     max-width: 330mm !important;
-    height: 215mm !important;
+    height: auto !important;
+    max-height: 214mm !important;
+    padding: 3.5mm !important;
+    overflow: visible !important;
+    font-size: 11pt !important;
+    line-height: 1.13 !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  .official-letter-sheet-f4 table,
+  .official-letter-sheet-f4 td {
+    font-size: 11pt !important;
+    line-height: 1.13 !important;
+  }
+  .official-letter-sheet-f07 {
+    padding: 8.5mm 14mm !important;
+    width: 210mm !important;
+    max-width: 210mm !important;
+    height: auto !important;
+    min-height: 0 !important;
+  }
+  .official-letter-sheet-a4,
+  .official-letter-sheet-f22 {
+    font-size: 11pt !important;
+    line-height: 1.24 !important;
+    padding: 8.5mm 17mm 8.5mm 17mm !important;
+    width: 210mm !important;
+    max-width: 210mm !important;
+    height: auto !important;
+    min-height: 0 !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  .official-signature-block {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
   .rekap-print-sheet {
     page: rekap-landscape;

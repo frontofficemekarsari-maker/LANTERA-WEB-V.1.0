@@ -7,6 +7,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { PdfCanvasViewer } from './PdfCanvasViewer';
 
 interface DocumentPreviewModalProps {
   title: string;
@@ -27,6 +28,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
 }) => {
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
+  const [pageCount, setPageCount] = useState(0);
 
   const isPdf = mimeType === 'application/pdf' || fileName.toLowerCase().endsWith('.pdf');
   const isImage =
@@ -66,10 +68,13 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
         <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0 bg-slate-50">
           <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-900 truncate">{title}</h3>
-            <p className="text-[11px] text-slate-500 truncate">{fileName}</p>
+            <p className="text-[11px] text-slate-500 truncate">
+              {fileName}
+              {isPdf && pageCount > 0 ? ` • ${pageCount} halaman` : ''}
+            </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            {isImage && (
+            {(isImage || isPdf) && (
               <>
                 <button
                   type="button"
@@ -130,7 +135,11 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
         </div>
 
         {/* Viewer Body */}
-        <div className="flex-1 bg-slate-200/80 overflow-auto flex items-center justify-center p-3">
+        <div
+          className={`flex-1 bg-slate-200/80 overflow-auto flex justify-center p-3 ${
+            isPdf ? 'items-start' : 'items-center'
+          }`}
+        >
           {isImage ? (
             <div className="min-w-full min-h-full flex items-center justify-center">
               <img
@@ -143,10 +152,12 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
               />
             </div>
           ) : isPdf ? (
-            <iframe
-              src={sourceUrl}
-              title={fileName}
-              className="w-full h-full bg-white rounded-lg border border-slate-300"
+            <PdfCanvasViewer
+              sourceUrl={sourceUrl}
+              zoom={zoom}
+              rotation={rotation}
+              onPageCount={setPageCount}
+              onDownload={handleDefaultDownload}
             />
           ) : (
             <div className="text-center space-y-3 bg-white p-6 rounded-xl border border-slate-200">

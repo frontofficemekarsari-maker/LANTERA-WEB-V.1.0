@@ -898,7 +898,7 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                   )}
                 </div>
               </div>
-              <div className="overflow-x-auto -mx-2 px-2 print:overflow-visible print:m-0 print:p-0">
+              <div className="overflow-x-auto -mx-2 px-2 print:overflow-visible">
                 <OfficialLetterPreview application={application} />
               </div>
             </div>

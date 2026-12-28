@@ -111,38 +111,55 @@
     page: f4-landscape;
     width: 330mm !important;
     max-width: 330mm !important;
-    height: auto !important;
-    max-height: 214mm !important;
-    padding: 3.5mm !important;
+    padding: 4mm !important;
     overflow: visible !important;
-    font-size: 11pt !important;
-    line-height: 1.13 !important;
-    break-inside: avoid !important;
-    page-break-inside: avoid !important;
+    font-size: 12pt !important;
+    line-height: 1.15 !important;
   }
   .official-letter-sheet-f4 table,
   .official-letter-sheet-f4 td {
-    font-size: 11pt !important;
-    line-height: 1.13 !important;
+    font-size: 12pt !important;
+    line-height: 1.15 !important;
   }
   .official-letter-sheet-f07 {
-    padding: 8.5mm 14mm !important;
-    width: 210mm !important;
-    max-width: 210mm !important;
-    height: auto !important;
-    min-height: 0 !important;
-  }
-  .official-letter-sheet-a4,
-  .official-letter-sheet-f22 {
     font-size: 11pt !important;
-    line-height: 1.24 !important;
-    padding: 8.5mm 17mm 8.5mm 17mm !important;
+    line-height: 1.32 !important;
+    padding: 10mm 14mm !important;
     width: 210mm !important;
     max-width: 210mm !important;
-    height: auto !important;
-    min-height: 0 !important;
+  }
+  /* Khusus cetak F.22 (SKTM Sekolah): huruf tetap Arial 12pt & Kop Surat utuh,
+     hanya ruang kosong vertikal & jarak tanda tangan yang dirapatkan agar muat 1 halaman A4. */
+  .official-letter-sheet-f22 {
+    padding: 5mm 18mm 5mm 18mm !important;
+  }
+  .official-letter-sheet-f22 > .official-kop-surat {
+    margin-bottom: 2mm !important;
+  }
+  .official-letter-sheet-f22 > .official-title-block {
+    margin-bottom: 2.5mm !important;
+  }
+  .official-letter-sheet-f22 p {
+    margin-bottom: 1.8mm !important;
+  }
+  .official-letter-sheet-f22 table {
+    margin-bottom: 1.8mm !important;
+  }
+  .official-letter-sheet-f22 td {
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+  }
+  .official-letter-sheet-f22 .f22-keperluan {
+    margin-top: 1.5mm !important;
+    margin-bottom: 1.5mm !important;
+  }
+  .official-letter-sheet-f22 .official-signature-block {
+    margin-top: 2mm !important;
     break-inside: avoid !important;
     page-break-inside: avoid !important;
+  }
+  .official-letter-sheet-f22 .official-signature-gap {
+    height: 20mm !important;
   }
   .official-signature-block {
     break-inside: avoid !important;

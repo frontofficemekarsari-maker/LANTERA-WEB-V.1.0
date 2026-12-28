@@ -57,16 +57,15 @@ async function loadLogoDataUrl(): Promise<string | null> {
 function drawKopSurat(
   doc: jsPDF,
   logoDataUrl: string | null,
-  options?: { kopLeft?: number; kopRight?: number; logoX?: number; compact?: boolean }
+  options?: { kopLeft?: number; kopRight?: number; logoX?: number }
 ): number {
   const pageWidth = doc.internal.pageSize.getWidth();
-  const compact = Boolean(options?.compact);
-  const kopLeft = options?.kopLeft ?? (compact ? 14 : 15);
-  const kopRight = options?.kopRight ?? pageWidth - (compact ? 14 : 15);
+  const kopLeft = options?.kopLeft ?? 15;
+  const kopRight = options?.kopRight ?? pageWidth - 15;
   const logoX = options?.logoX ?? kopLeft + 2;
-  const logoW = compact ? 19.5 : 22;
-  const logoH = compact ? 26.5 : 29.9; // Proporsi asli PNG Kota Banjar (2000x2717)
-  const logoY = compact ? 10 : 12.2;
+  const logoW = 22;
+  const logoH = 29.9; // Proporsi asli PNG Kota Banjar (2000x2717)
+  const logoY = 12.2;
 
   if (logoDataUrl) {
     try {
@@ -79,15 +78,15 @@ function drawKopSurat(
   const textCenterX = pageWidth / 2;
   doc.setTextColor(0, 0, 0);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(compact ? 16.5 : 18);
-  doc.text(KELURAHAN_INFO.pemerintah, textCenterX, compact ? 16 : 18.8, { align: 'center' });
-  doc.text(KELURAHAN_INFO.kecamatan, textCenterX, compact ? 22 : 25.7, { align: 'center' });
-  doc.setFontSize(compact ? 18.5 : 20);
-  doc.text(KELURAHAN_INFO.kelurahan, textCenterX, compact ? 28.8 : 33.4, { align: 'center' });
+  doc.setFontSize(18);
+  doc.text(KELURAHAN_INFO.pemerintah, textCenterX, 18.8, { align: 'center' });
+  doc.text(KELURAHAN_INFO.kecamatan, textCenterX, 25.7, { align: 'center' });
+  doc.setFontSize(20);
+  doc.text(KELURAHAN_INFO.kelurahan, textCenterX, 33.4, { align: 'center' });
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(compact ? 9 : 9.5);
-  doc.text(KELURAHAN_INFO.alamat, textCenterX, compact ? 33.3 : 38.4, { align: 'center' });
+  doc.setFontSize(9.5);
+  doc.text(KELURAHAN_INFO.alamat, textCenterX, 38.4, { align: 'center' });
 
   const webPrefix = 'Website : ';
   const webUrl = 'www.kelurahanmekarsari.banjarkota.go.id';
@@ -95,39 +94,36 @@ function drawKopSurat(
   const webStartX = textCenterX - fullWebW / 2;
   const webPrefixW = doc.getTextWidth(webPrefix);
   const webUrlW = doc.getTextWidth(webUrl);
-  const webY = compact ? 37.1 : 42.6;
+  const webY = 42.6;
   doc.text(webPrefix + webUrl, webStartX, webY);
   doc.setLineWidth(0.25);
   doc.line(webStartX + webPrefixW, webY + 0.6, webStartX + webPrefixW + webUrlW, webY + 0.6);
 
   // Batas garis ganda kop surat: tebal 2.7pt (0.95mm) + celah 1pt (0.35mm) + tipis 0.9pt (0.32mm)
-  const ruleY = compact ? 39.2 : 44.8;
+  const ruleY = 44.8;
   doc.setFillColor(0, 0, 0);
   doc.rect(kopLeft, ruleY, kopRight - kopLeft, 0.95, 'F');
   doc.rect(kopLeft, ruleY + 1.35, kopRight - kopLeft, 0.32, 'F');
-  return compact ? 46.2 : 53.5;
+  return 53.5;
 }
 
 function drawTitle(
   doc: jsPDF,
   title: string,
   nomor: string,
-  y: number,
-  options?: { fontSize?: number; compact?: boolean }
+  y: number
 ): number {
   const pageWidth = doc.internal.pageSize.getWidth();
-  const fontSize = options?.fontSize ?? 12;
-  const compact = Boolean(options?.compact);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(fontSize);
+  doc.setFontSize(12);
   doc.text(title, pageWidth / 2, y, { align: 'center' });
   const textWidth = doc.getTextWidth(title);
   doc.setLineWidth(0.45);
   doc.line(pageWidth / 2 - textWidth / 2, y + 1.1, pageWidth / 2 + textWidth / 2, y + 1.1);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(compact ? Math.min(fontSize, 11) : fontSize);
-  doc.text(`Nomor : ${nomor}`, pageWidth / 2, y + (compact ? 5.2 : 6), { align: 'center' });
-  return y + (compact ? 10.5 : 14);
+  doc.setFontSize(12);
+  doc.text(`Nomor : ${nomor}`, pageWidth / 2, y + 6, { align: 'center' });
+  return y + 14;
 }
 
 function drawKeyValueRows(
@@ -236,31 +232,27 @@ function drawSignatureBlock(
   doc: jsPDF,
   app: LetterApplication,
   startY: number,
-  options?: { fontSize?: number; lineStep?: number; sigSpace?: number; compact?: boolean }
+  options?: { lineStep?: number; sigSpace?: number; maxNipBaselineY?: number }
 ): number {
   const pageWidth = doc.internal.pageSize.getWidth();
   const sig = SIGNATORIES[app.assignedSignatoryId] || SIGNATORIES.LURAH;
   const dateStr = formatIndonesianDate(app.createdAt);
-  const fontSize = options?.fontSize ?? 12;
-  const lineStep = options?.lineStep ?? 6;
-  const compact = Boolean(options?.compact);
-  const sigX = compact ? pageWidth - 96 : pageWidth - 102;
+  const sigX = pageWidth - 102;
   const indentX = sigX + 7;
-
-  const fixedLinesAfterTop = sig.jabatanLine3 ? 3 : 2;
-  const maxSafeNipBaselineY = 285; // Leaves >= 12mm safe bottom margin on A4 (297mm)
-  const preferredSigSpace = options?.sigSpace ?? 20;
-  let sigSpace = preferredSigSpace;
+  const lineStep = options?.lineStep ?? 6;
+  let sigSpace = options?.sigSpace ?? 20;
   const y = startY;
 
-  // Never pull signature up over closing text; only compress signature whitespace if near page bottom
-  const needed = fixedLinesAfterTop * lineStep + sigSpace + lineStep;
-  if (y + needed > maxSafeNipBaselineY) {
-    sigSpace = Math.max(10, maxSafeNipBaselineY - y - (fixedLinesAfterTop + 1) * lineStep);
+  if (options?.maxNipBaselineY) {
+    const fixedLinesAfterTop = sig.jabatanLine3 ? 3 : 2;
+    const needed = (fixedLinesAfterTop + 2) * lineStep + sigSpace;
+    if (y + needed > options.maxNipBaselineY) {
+      sigSpace = Math.max(12, options.maxNipBaselineY - y - (fixedLinesAfterTop + 2) * lineStep);
+    }
   }
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(fontSize);
+  doc.setFontSize(12);
   doc.text(`Mekarsari, ${dateStr}`, indentX, y);
   doc.text(sig.jabatanLine1, sigX, y + lineStep);
   doc.text(sig.jabatanLine2, indentX, y + lineStep * 2);
@@ -623,201 +615,152 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
             ],
           ];
 
-    interface F07Preset {
-      kopCompact: boolean;
-      fontSize: number;
-      lineStep: number;
-      metaGap: number;
-      ythGap: number;
-      tableFont: number;
-      cellPadding: number;
-      afterTableGap: number;
-      sigSpace: number;
-      tembusanGap: number;
-    }
+    const f7Doc = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: 'a4',
+    });
+    const leftM = 14;
+    const rightM = A4_SHORT_MM - 14;
+    const textW = rightM - leftM;
+    let fy = drawKopSurat(f7Doc, f7Logo, {
+      kopLeft: 12,
+      kopRight: A4_SHORT_MM - 12,
+      logoX: 14,
+    });
 
-    const f07Presets: F07Preset[] = [
-      { kopCompact: false, fontSize: 11, lineStep: 5.2, metaGap: 4.5, ythGap: 7.5, tableFont: 9, cellPadding: 1.8, afterTableGap: 5.5, sigSpace: 19, tembusanGap: 10 },
-      { kopCompact: true, fontSize: 10.5, lineStep: 4.6, metaGap: 3, ythGap: 5, tableFont: 8.4, cellPadding: 1.2, afterTableGap: 3.5, sigSpace: 14, tembusanGap: 7 },
-      { kopCompact: true, fontSize: 10, lineStep: 4.2, metaGap: 2.2, ythGap: 3.8, tableFont: 7.8, cellPadding: 0.85, afterTableGap: 2.8, sigSpace: 11, tembusanGap: 5.5 },
+    f7Doc.setFont('helvetica', 'normal');
+    f7Doc.setFontSize(11);
+    f7Doc.text(`Mekarsari, ${formatIndonesianDate(app.createdAt)}`, rightM, fy, { align: 'right' });
+    fy += 6.7;
+
+    const metaRows: [string, string, boolean][] = [
+      ['Nomor', nomor, false],
+      ['Sifat', f7f.sifat || 'Penting', false],
+      ['Lampiran', f7f.lampiran || '1 (satu) berkas', false],
+      ['Perihal', f7f.perihal || 'Pengantar Permohonan Usulan Kepesertaan PBI JKN', true],
     ];
-
-    const renderF07 = (p: F07Preset): { doc: jsPDF; endY: number; pageCount: number } => {
-      const f7Doc = new jsPDF({
-        orientation: 'portrait',
-        unit: 'mm',
-        format: 'a4',
-      });
-      const leftM = 14;
-      const rightM = A4_SHORT_MM - 14;
-      const textW = rightM - leftM;
-      let fy = drawKopSurat(f7Doc, f7Logo, {
-        kopLeft: 12,
-        kopRight: A4_SHORT_MM - 12,
-        logoX: 14,
-        compact: p.kopCompact,
-      });
-
+    for (const [label, val, isBold] of metaRows) {
       f7Doc.setFont('helvetica', 'normal');
-      f7Doc.setFontSize(p.fontSize);
-      f7Doc.text(`Mekarsari, ${formatIndonesianDate(app.createdAt)}`, rightM, fy, { align: 'right' });
-      fy += p.lineStep + 1.5;
-
-      const metaRows: [string, string, boolean][] = [
-        ['Nomor', nomor, false],
-        ['Sifat', f7f.sifat || 'Penting', false],
-        ['Lampiran', f7f.lampiran || '1 (satu) berkas', false],
-        ['Perihal', f7f.perihal || 'Pengantar Permohonan Usulan Kepesertaan PBI JKN', true],
-      ];
-      for (const [label, val, isBold] of metaRows) {
-        f7Doc.setFont('helvetica', 'normal');
-        f7Doc.text(label, leftM, fy);
-        f7Doc.text(':', leftM + 23, fy);
-        f7Doc.setFont('helvetica', isBold ? 'bold' : 'normal');
-        const lines = f7Doc.splitTextToSize(val, 105);
-        f7Doc.text(lines, leftM + 27, fy);
-        fy += Math.max(p.lineStep, lines.length * (p.lineStep - 0.3) + 0.6);
-      }
-      fy += p.metaGap;
-
-      f7Doc.setFont('helvetica', 'normal');
-      f7Doc.text('Yth :', leftM, fy);
-      fy += p.lineStep;
-      f7Doc.setFont('helvetica', 'bold');
-      f7Doc.text('Kepala Dinas Sosial, Pemberdayaan', leftM, fy);
-      fy += p.lineStep;
-      f7Doc.text('Perempuan dan Perlindungan Anak Kota Banjar', leftM, fy);
-      fy += p.lineStep;
-      f7Doc.setFont('helvetica', 'normal');
-      f7Doc.text('di', leftM + 11, fy);
-      fy += p.lineStep;
-      f7Doc.setFont('helvetica', 'bold');
-      f7Doc.text('BANJAR', leftM + 11, fy);
-      fy += p.ythGap;
-
-      f7Doc.setFont('helvetica', 'normal');
-      f7Doc.setFontSize(p.fontSize);
-      const introF7 =
-        '        Dengan hormat, dengan ini kami sampaikan permohonan usulan kepesertaan Penerima Bantuan Iuran Jaminan Kesehatan Nasional (PBI JKN) bagi warga masyarakat Kelurahan Mekarsari Kecamatan Banjar Kota Banjar yang saat ini belum memiliki Kartu Jaminan Kesehatan, sebagai berikut :';
-      f7Doc.text(introF7, leftM, fy, { maxWidth: textW, align: 'justify' });
-      fy += f7Doc.splitTextToSize(introF7, textW).length * p.lineStep + 3;
-
-      autoTable(f7Doc, {
-        startY: fy,
-        head: [['No', 'Nama Lengkap', 'NIK', 'Tempat/Tgl. Lahir', 'Alamat (RT/RW)', 'Keterangan']],
-        body: tableBody,
-        theme: 'grid',
-        margin: { left: leftM, right: A4_SHORT_MM - rightM },
-        styles: {
-          font: 'helvetica',
-          fontSize: p.tableFont,
-          textColor: [0, 0, 0],
-          lineColor: [0, 0, 0],
-          lineWidth: 0.25,
-          cellPadding: p.cellPadding,
-          valign: 'top',
-        },
-        headStyles: {
-          fillColor: [245, 245, 245],
-          textColor: [0, 0, 0],
-          fontStyle: 'bold',
-          halign: 'center',
-          valign: 'middle',
-        },
-        columnStyles: {
-          0: { halign: 'center', cellWidth: 9 },
-          1: { cellWidth: 36 },
-          2: { halign: 'center', cellWidth: 36, fontSize: Math.max(7.4, p.tableFont - 0.4) },
-          3: { cellWidth: 34 },
-          4: { cellWidth: 42 },
-          5: { halign: 'center', cellWidth: 25 },
-        },
-      });
-      fy = ((f7Doc as any).lastAutoTable?.finalY || fy + 25) + p.afterTableGap;
-
-      const closingF7 =
-        '        Demikian permohonan ini kami sampaikan, agar dapat diproses dan ditindaklanjuti sesuai dengan ketentuan yang berlaku. Atas perhatian dan kerja samanya kami ucapkan terima kasih.';
-      const closingLines = f7Doc.splitTextToSize(closingF7, textW);
-      const closingHeight = closingLines.length * p.lineStep + 4;
-      const neededForSigAndTembusan = (sig.jabatanLine3 ? 4 : 3) * p.lineStep + p.sigSpace + p.tembusanGap + 12;
-
-      if (fy + p.lineStep * 3.5 + closingHeight + neededForSigAndTembusan > A4_LONG_MM - 10) {
-        if (p !== f07Presets[f07Presets.length - 1]) {
-          // Signal caller to try a more compact preset
-          return { doc: f7Doc, endY: 999, pageCount: f7Doc.getNumberOfPages() };
-        }
-        // Even tightest preset genuinely exceeds 1 page (e.g., 15+ family members) -> cleanly add page 2
-        if (fy + p.lineStep * 3.5 + closingHeight > A4_LONG_MM - 14) {
-          f7Doc.addPage('a4', 'portrait');
-          fy = 20;
-        }
-      }
-
-      f7Doc.setFont('helvetica', 'normal');
-      f7Doc.setFontSize(p.fontSize);
-      f7Doc.text(
-        'Sebagai bahan pertimbangan, turut kami lampirkan berkas persyaratan sebagai berikut:',
-        leftM,
-        fy,
-        { maxWidth: textW }
-      );
-      fy += p.lineStep;
-      f7Doc.text('1. Fotokopi Kartu Keluarga (KK) dan KTP-el pemohon;', leftM + 8, fy);
-      fy += p.lineStep;
-      f7Doc.text('2. Surat Keterangan dari Fasilitas Kesehatan.', leftM + 8, fy);
-      fy += p.lineStep + 0.8;
-
-      f7Doc.text(closingF7, leftM, fy, { maxWidth: textW, align: 'justify' });
-      fy += closingHeight;
-
-      if (fy + neededForSigAndTembusan > A4_LONG_MM - 10) {
-        f7Doc.addPage('a4', 'portrait');
-        fy = 22;
-      }
-
-      const sigX = 114;
-      const indentX = sigX + 7;
-      const sy = fy + 2;
-      f7Doc.setFontSize(p.fontSize);
-      f7Doc.text(sig.jabatanLine1, sigX, sy);
-      f7Doc.text(sig.jabatanLine2, indentX, sy + p.lineStep);
-      let f7NextY = sy + p.lineStep * 2;
-      if (sig.jabatanLine3) {
-        f7Doc.text(sig.jabatanLine3, indentX, f7NextY);
-        f7NextY += p.lineStep;
-      }
-      const f7NameY = f7NextY + p.sigSpace;
-      f7Doc.setFont('helvetica', 'bold');
-      f7Doc.text(sig.name, indentX, f7NameY);
-      const nameW = f7Doc.getTextWidth(sig.name);
-      f7Doc.setLineWidth(0.45);
-      f7Doc.line(indentX, f7NameY + 1.1, indentX + nameW, f7NameY + 1.1);
-      f7Doc.setFont('helvetica', 'normal');
-      f7Doc.text(sig.nip, indentX, f7NameY + p.lineStep);
-
-      const ty = f7NameY + p.lineStep + p.tembusanGap;
-      f7Doc.setFontSize(Math.min(10.5, p.fontSize - 0.5));
-      f7Doc.text('Tembusan:', leftM, ty);
-      const tembW = f7Doc.getTextWidth('Tembusan:');
-      f7Doc.setLineWidth(0.3);
-      f7Doc.line(leftM, ty + 0.8, leftM + tembW, ty + 0.8);
-      f7Doc.text('1. Yth. Camat Banjar (sebagai laporan)', leftM + 4, ty + 4.8);
-      f7Doc.text('2. Arsip', leftM + 4, ty + 9.4);
-
-      return { doc: f7Doc, endY: ty + 9.4, pageCount: f7Doc.getNumberOfPages() };
-    };
-
-    let chosenF07 = renderF07(f07Presets[f07Presets.length - 1]);
-    for (const preset of f07Presets) {
-      const attempt = renderF07(preset);
-      if (attempt.pageCount === 1 && attempt.endY <= A4_LONG_MM - 10) {
-        chosenF07 = attempt;
-        break;
-      }
+      f7Doc.text(label, leftM, fy);
+      f7Doc.text(':', leftM + 23, fy);
+      f7Doc.setFont('helvetica', isBold ? 'bold' : 'normal');
+      const lines = f7Doc.splitTextToSize(val, 105);
+      f7Doc.text(lines, leftM + 27, fy);
+      fy += Math.max(5.2, lines.length * 4.9 + 0.6);
     }
+    fy += 4.5;
+
+    f7Doc.setFont('helvetica', 'normal');
+    f7Doc.text('Yth :', leftM, fy);
+    fy += 5.2;
+    f7Doc.setFont('helvetica', 'bold');
+    f7Doc.text('Kepala Dinas Sosial, Pemberdayaan', leftM, fy);
+    fy += 5.2;
+    f7Doc.text('Perempuan dan Perlindungan Anak Kota Banjar', leftM, fy);
+    fy += 5.2;
+    f7Doc.setFont('helvetica', 'normal');
+    f7Doc.text('di', leftM + 11, fy);
+    fy += 5.2;
+    f7Doc.setFont('helvetica', 'bold');
+    f7Doc.text('BANJAR', leftM + 11, fy);
+    fy += 7.5;
+
+    f7Doc.setFont('helvetica', 'normal');
+    f7Doc.setFontSize(11);
+    const introF7 =
+      '        Dengan hormat, dengan ini kami sampaikan permohonan usulan kepesertaan Penerima Bantuan Iuran Jaminan Kesehatan Nasional (PBI JKN) bagi warga masyarakat Kelurahan Mekarsari Kecamatan Banjar Kota Banjar yang saat ini belum memiliki Kartu Jaminan Kesehatan, sebagai berikut :';
+    f7Doc.text(introF7, leftM, fy, { maxWidth: textW, align: 'justify' });
+    fy += f7Doc.splitTextToSize(introF7, textW).length * 5.2 + 3;
+
+    autoTable(f7Doc, {
+      startY: fy,
+      head: [['No', 'Nama Lengkap', 'NIK', 'Tempat/Tgl. Lahir', 'Alamat (RT/RW)', 'Keterangan']],
+      body: tableBody,
+      theme: 'grid',
+      margin: { left: leftM, right: A4_SHORT_MM - rightM },
+      styles: {
+        font: 'helvetica',
+        fontSize: 9,
+        textColor: [0, 0, 0],
+        lineColor: [0, 0, 0],
+        lineWidth: 0.25,
+        cellPadding: 1.8,
+        valign: 'top',
+      },
+      headStyles: {
+        fillColor: [245, 245, 245],
+        textColor: [0, 0, 0],
+        fontStyle: 'bold',
+        halign: 'center',
+        valign: 'middle',
+      },
+      columnStyles: {
+        0: { halign: 'center', cellWidth: 9 },
+        1: { cellWidth: 36 },
+        2: { halign: 'center', cellWidth: 36, fontSize: 8.6 },
+        3: { cellWidth: 34 },
+        4: { cellWidth: 42 },
+        5: { halign: 'center', cellWidth: 25 },
+      },
+    });
+    fy = ((f7Doc as any).lastAutoTable?.finalY || fy + 25) + 5.5;
+
+    const closingF7 =
+      '        Demikian permohonan ini kami sampaikan, agar dapat diproses dan ditindaklanjuti sesuai dengan ketentuan yang berlaku. Atas perhatian dan kerja samanya kami ucapkan terima kasih.';
+    f7Doc.setFont('helvetica', 'normal');
+    f7Doc.setFontSize(11);
+    f7Doc.text(
+      'Sebagai bahan pertimbangan, turut kami lampirkan berkas persyaratan sebagai berikut:',
+      leftM,
+      fy,
+      { maxWidth: textW }
+    );
+    fy += 5.2;
+    f7Doc.text('1. Fotokopi Kartu Keluarga (KK) dan KTP-el pemohon;', leftM + 8, fy);
+    fy += 5.2;
+    f7Doc.text('2. Surat Keterangan dari Fasilitas Kesehatan.', leftM + 8, fy);
+    fy += 6;
+
+    f7Doc.text(closingF7, leftM, fy, { maxWidth: textW, align: 'justify' });
+    fy += f7Doc.splitTextToSize(closingF7, textW).length * 5.2 + 4;
+
+    if (fy + 52 > A4_LONG_MM - 10) {
+      f7Doc.addPage('a4', 'portrait');
+      fy = 22;
+    }
+
+    const sigX = 114;
+    const indentX = sigX + 7;
+    const sy = fy + 2;
+    f7Doc.setFontSize(11);
+    f7Doc.text(sig.jabatanLine1, sigX, sy);
+    f7Doc.text(sig.jabatanLine2, indentX, sy + 5.2);
+    let f7NextY = sy + 10.4;
+    if (sig.jabatanLine3) {
+      f7Doc.text(sig.jabatanLine3, indentX, f7NextY);
+      f7NextY += 5.2;
+    }
+    const f7NameY = f7NextY + 19;
+    f7Doc.setFont('helvetica', 'bold');
+    f7Doc.text(sig.name, indentX, f7NameY);
+    const nameW = f7Doc.getTextWidth(sig.name);
+    f7Doc.setLineWidth(0.45);
+    f7Doc.line(indentX, f7NameY + 1.1, indentX + nameW, f7NameY + 1.1);
+    f7Doc.setFont('helvetica', 'normal');
+    f7Doc.text(sig.nip, indentX, f7NameY + 5.2);
+
+    const ty = f7NameY + 15.2;
+    f7Doc.setFontSize(10.5);
+    f7Doc.text('Tembusan:', leftM, ty);
+    const tembW = f7Doc.getTextWidth('Tembusan:');
+    f7Doc.setLineWidth(0.3);
+    f7Doc.line(leftM, ty + 0.8, leftM + tembW, ty + 0.8);
+    f7Doc.text('1. Yth. Camat Banjar (sebagai laporan)', leftM + 4, ty + 4.8);
+    f7Doc.text('2. Arsip', leftM + 4, ty + 9.4);
 
     return finalizeOfficialPdf(
-      new Uint8Array(chosenF07.doc.output('arraybuffer')),
+      new Uint8Array(f7Doc.output('arraybuffer')),
       `F.07 - SURAT PENGANTAR PBI JKN - ${app.applicantName}`,
       'a4-portrait'
     );
@@ -839,410 +782,371 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
   const addrTextWithDot = addrLinesWithDot.join('\n');
   const pageCenterX = A4_SHORT_MM / 2; // 105 mm
 
-  interface A4Preset {
-    kopCompact: boolean;
-    fontSize: number;
-    lineHeightFactor: number;
-    rowGap: number;
-    secGap: number;
-    leftMargin: number;
-    sigSpace: number;
-    sigStep: number;
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+  });
+  const isF22 = app.letterCode === 'F.22';
+  let y = drawKopSurat(doc, logo);
+  y = drawTitle(doc, def.documentTitle, nomor, y);
+
+  const bodyFontSize = 12;
+  const bodyLineFactor = 1.4;
+  const lineH = bodyFontSize * 0.352778 * bodyLineFactor;
+  // Khusus F.22 (SKTM Sekolah): huruf tetap 12pt & Kop Surat tetap utuh,
+  // hanya ruang kosong vertikal yang dikurangi secukupnya agar blok tanda tangan masuk 1 halaman A4.
+  const secGap = isF22 ? 1.8 : 3.5;
+  const kvOpts = {
+    fontSize: bodyFontSize,
+    lineHeightFactor: bodyLineFactor,
+    rowGap: isF22 ? 0.15 : 1.0,
+  };
+  const leftMargin = app.letterCode === 'F.11' ? 20 : 18;
+  const textWidth = A4_SHORT_MM - leftMargin * 2;
+  const kvLeftX = leftMargin + 5;
+  const kvColonX = kvLeftX + 47;
+  const kvMaxW = A4_SHORT_MM - leftMargin - (kvColonX + 4);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(bodyFontSize);
+  doc.setLineHeightFactor(bodyLineFactor);
+
+  const intro =
+    app.letterCode === 'F.11' || app.letterCode === 'F.20'
+      ? 'Yang bertanda tangan di bawah ini, Lurah Mekarsari Kecamatan Banjar Kota Banjar, menerangkan seseorang :'
+      : isF22
+      ? 'Yang bertanda tangan di bawah ini Lurah Mekarsari Kecamatan Banjar Kota Banjar, menerangkan dengan sebenarnya bahwa :'
+      : 'Yang bertanda tangan di bawah ini, Lurah Mekarsari Kecamatan Banjar Kota Banjar, menerangkan bahwa :';
+
+  if (app.letterCode === 'F.11') {
+    y = drawIndentedParagraph(doc, intro, leftMargin, y, textWidth, 12, bodyLineFactor, true, bodyFontSize) + secGap;
+  } else {
+    const introLines = doc.splitTextToSize(intro, textWidth);
+    doc.text(introLines, leftMargin, y);
+    y += introLines.length * lineH + secGap;
   }
 
-  const standardA4Presets: A4Preset[] = [
-    { kopCompact: false, fontSize: 12, lineHeightFactor: 1.4, rowGap: 1.0, secGap: 3.5, leftMargin: app.letterCode === 'F.11' ? 20 : 18, sigSpace: 19, sigStep: 5.8 },
-    { kopCompact: true, fontSize: 11, lineHeightFactor: 1.24, rowGap: 0.7, secGap: 2.4, leftMargin: 17, sigSpace: 16, sigStep: 4.9 },
-    { kopCompact: true, fontSize: 10.5, lineHeightFactor: 1.18, rowGap: 0.5, secGap: 2.0, leftMargin: 16, sigSpace: 13.5, sigStep: 4.6 },
-    { kopCompact: true, fontSize: 10, lineHeightFactor: 1.14, rowGap: 0.4, secGap: 1.6, leftMargin: 15, sigSpace: 11.5, sigStep: 4.3 },
-  ];
-
-  // F.22 (SKTM Sekolah) starts directly with the crisp single-page 11pt preset
-  const candidatePresets =
-    app.letterCode === 'F.22' || app.letterCode === 'F.28' || app.letterCode === 'F.11'
-      ? standardA4Presets.slice(1)
-      : standardA4Presets;
-
-  const renderStandardA4 = (preset: A4Preset): { doc: jsPDF; nipBaselineY: number } => {
-    const doc = new jsPDF({
-      orientation: 'portrait',
-      unit: 'mm',
-      format: 'a4',
-    });
-    const isF22 = app.letterCode === 'F.22';
-    let y = drawKopSurat(doc, logo, { compact: preset.kopCompact });
-    y = drawTitle(doc, def.documentTitle, nomor, preset.kopCompact ? y - 0.5 : y, {
-      fontSize: preset.kopCompact ? 11.5 : 12,
-      compact: preset.kopCompact,
-    });
-
-    const bodyFontSize = preset.fontSize;
-    const bodyLineFactor = preset.lineHeightFactor;
-    const lineH = bodyFontSize * 0.352778 * bodyLineFactor;
-    const kvOpts = {
-      fontSize: bodyFontSize,
-      lineHeightFactor: bodyLineFactor,
-      rowGap: preset.rowGap,
-    };
-    const leftMargin = preset.leftMargin;
-    const textWidth = A4_SHORT_MM - leftMargin * 2;
-    const kvLeftX = leftMargin + 5;
-    const kvColonX = kvLeftX + (bodyFontSize <= 11 ? 44 : 47);
-    const kvMaxW = A4_SHORT_MM - leftMargin - (kvColonX + 4);
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(bodyFontSize);
-    doc.setLineHeightFactor(bodyLineFactor);
-
-    const intro =
-      app.letterCode === 'F.11' || app.letterCode === 'F.20'
-        ? 'Yang bertanda tangan di bawah ini, Lurah Mekarsari Kecamatan Banjar Kota Banjar, menerangkan seseorang :'
-        : isF22
-        ? 'Yang bertanda tangan di bawah ini Lurah Mekarsari Kecamatan Banjar Kota Banjar, menerangkan dengan sebenarnya bahwa :'
-        : 'Yang bertanda tangan di bawah ini, Lurah Mekarsari Kecamatan Banjar Kota Banjar, menerangkan bahwa :';
-
-    if (app.letterCode === 'F.11') {
-      y = drawIndentedParagraph(doc, intro, leftMargin, y, textWidth, 12, bodyLineFactor, true, bodyFontSize) + preset.secGap;
-    } else {
-      const introLines = doc.splitTextToSize(intro, textWidth);
-      doc.text(introLines, leftMargin, y);
-      y += introLines.length * lineH + preset.secGap;
-    }
-
-    const writeJustified = (text: string, gapAfter = preset.secGap, indentMm = 0) => {
-      y =
-        drawIndentedParagraph(
-          doc,
-          text,
-          leftMargin,
-          y,
-          textWidth,
-          indentMm,
-          bodyLineFactor,
-          true,
-          bodyFontSize
-        ) + gapAfter;
-    };
-
-    const writeKeperluan = (text: string, gapAfter = preset.secGap) => {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(bodyFontSize);
-      doc.setLineHeightFactor(bodyLineFactor);
-      const kepLines = doc.splitTextToSize(`" ${text} "`, textWidth - 4) as string[];
-      doc.text(kepLines, pageCenterX, y, { align: 'center' });
-      y += kepLines.length * lineH + gapAfter;
-    };
-
-    if (app.letterCode === 'F.11') {
-      const asal = getF11AsalAlamatLines(f, app.lingkungan, app.rt, app.rw);
-      y = drawKeyValueRows(
+  const writeJustified = (text: string, gapAfter = secGap, indentMm = 0) => {
+    y =
+      drawIndentedParagraph(
         doc,
-        [
-          ['Nama', f.nama || app.applicantName],
-          ['Tempat/Tgl. Lahir', f.ttl || '-'],
-          ['Jenis Kelamin', f.jenisKelamin || '-'],
-          ['Agama', f.agama || '-'],
-          ['Status Perkawinan', f.statusPerkawinan || '-'],
-          ['Pekerjaan', f.pekerjaan || '-'],
-          ['Alamat', `${asal.line1}\n${asal.line2}`],
-          ['Alamat Domisili', addrTextWithDot],
-        ],
+        text,
+        leftMargin,
         y,
-        kvLeftX,
-        kvColonX,
-        kvMaxW,
-        kvOpts
-      );
-      y += preset.secGap;
-      writeJustified(
-        `Bahwa orang tersebut menurut keterangan dari Ketua RT/RW setempat, benar saat ini tinggal/berdomisili di ${fullAddress} ${KELURAHAN_INFO.wilayahSuffix}.`,
-        preset.secGap,
-        12
-      );
-      y =
-        drawIndentedParagraph(
-          doc,
-          'Surat keterangan ini akan dipergunakan untuk keperluan :',
-          leftMargin,
-          y,
-          textWidth,
-          12,
-          bodyLineFactor,
-          false,
-          bodyFontSize
-        ) + 1.6;
-      writeKeperluan(f.keperluan || def.defaultKeperluan, preset.secGap);
-      writeJustified(
-        'Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.',
-        preset.secGap,
-        12
-      );
-    } else if (app.letterCode === 'F.13') {
-      const sub = app.f13SubType || 'PT';
-      const rows: [string, string][] = [];
-      if (sub === 'PT') {
-        rows.push(['Nama PT', f.namaEntitas || '-'], ['Direktur', f.pimpinan || '-']);
-      } else if (sub === 'CV') {
-        rows.push(['Nama CV', f.namaEntitas || '-'], ['Direktur', f.pimpinan || '-']);
-      } else if (sub === 'LEMBAGA') {
-        rows.push(
-          ['Nama Lembaga', f.namaEntitas || '-'],
-          ['Ketua', f.ketua || '-'],
-          ['Sekretaris', f.sekretaris || '-'],
-          ['Bendahara', f.bendahara || '-']
-        );
-      } else if (sub === 'SEKOLAH') {
-        rows.push(
-          ['Nama Sekolah', f.namaEntitas || '-'],
-          ['Kepala Sekolah', f.pimpinan || '-'],
-          ['NPSN', f.npsn || '-']
-        );
-      } else {
-        rows.push(['Nama Kantor', f.namaEntitas || '-'], ['Kepala Dinas/Kantor', f.pimpinan || '-']);
-      }
-      rows.push(['Alamat', addrText]);
-      y = drawKeyValueRows(doc, rows, y, kvLeftX, kvColonX, kvMaxW, kvOpts);
-      y += preset.secGap;
-      writeJustified(
-        `Benar bahwa ${f.namaEntitas || '-'} tersebut di atas menurut sepengetahuan kami serta berdasarkan keterangan dari Ketua RT/RW setempat, benar beralamat/berdomisili di ${fullAddress} ${KELURAHAN_INFO.wilayahSuffix}.`
-      );
-      writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :', 1.6);
-      writeKeperluan(f.keperluan || def.defaultKeperluan);
-      writeJustified('Demikian, surat keterangan ini kami buat dengan sebenarnya untuk dapat dipergunakan sebagaimana mestinya.');
-    } else if (app.letterCode === 'F.22') {
-      y = drawKeyValueRows(
-        doc,
-        [
-          ['Nama', f.nama || app.applicantName],
-          ['Tempat / Tgl. Lahir', f.ttl || '-'],
-          ['Jenis Kelamin', f.jenisKelamin || '-'],
-          ['Agama', f.agama || '-'],
-          ['Status Perkawinan', f.statusPerkawinan || '-'],
-          ['Pekerjaan', f.pekerjaan || '-'],
-          ['Alamat', addrText],
-        ],
-        y,
-        kvLeftX,
-        kvColonX,
-        kvMaxW,
-        kvOpts
-      );
-      y += preset.secGap * 0.85;
-      writeJustified(
-        'Berdasarkan surat keterangan yang bersangkutan dan diketahui RT/RW setempat, orang tersebut di atas adalah benar warga penduduk Kelurahan Mekarsari Kecamatan Banjar Kota Banjar, dan yang bersangkutan benar pada saat ini merupakan keluarga TIDAK MAMPU, dan merupakan orang tua/wali dari :',
-        preset.secGap
-      );
-      y = drawKeyValueRows(
-        doc,
-        [
-          ['Nama', f.anakNama || '-'],
-          ['NIK', f.anakNik || '-'],
-          ['Tempat Tgl. Lahir', f.anakTtl || '-'],
-          ['Jenis Kelamin', f.anakJk || '-'],
-          [
-            'Alamat',
-            getCustomOrDefaultAddressLines(
-              f.anakAlamat,
-              f.anakAlamatSama === 'true',
-              fullAddress,
-              addrLines
-            ).join('\n'),
-          ],
-        ],
-        y,
-        kvLeftX,
-        kvColonX,
-        kvMaxW,
-        kvOpts
-      );
-      y += preset.secGap * 0.85;
-      writeJustified('Surat keterangan ini dipergunakan untuk :', 1.5);
-      writeKeperluan(f.keperluan || def.defaultKeperluan, preset.secGap * 0.9);
-      writeJustified(
-        'Demikian Surat Keterangan ini kami buat untuk dipergunakan sebagaimana mestinya.',
-        preset.secGap * 0.9
-      );
-    } else if (app.letterCode === 'F.23') {
-      const nominal = Number(String(f.penghasilanNominal || '0').replace(/[^\d]/g, ''));
-      const terbilang = f.penghasilanTerbilang?.trim() || numberToIndonesianWords(nominal);
-      y = drawKeyValueRows(
-        doc,
-        [
-          ['Nama', f.nama || app.applicantName],
-          ['Tempat/Tgl. Lahir', f.ttl || '-'],
-          ['Jenis Kelamin', f.jenisKelamin || '-'],
-          ['Agama', f.agama || '-'],
-          ['Pekerjaan', f.pekerjaan || '-'],
-          ['Alamat', addrText],
-        ],
-        y,
-        kvLeftX,
-        kvColonX,
-        kvMaxW,
-        kvOpts
-      );
-      y += preset.secGap;
-      writeJustified(
-        `Orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari Kecamatan Banjar Kota Banjar, menurut keterangan dari yang bersangkutan dan berdasarkan keterangan dari RT/RW setempat, saat ini mempunyai penghasilan sebesar Rp. ${formatRupiah(nominal)},- (${terbilang}) per bulan.`
-      );
-      writeJustified('Surat keterangan ini akan dipergunakan untuk :', 1.6);
-      writeKeperluan(f.keperluan || def.defaultKeperluan);
-      writeJustified('Demikian surat keterangan ini kami buat untuk dapat dipergunakan sebagaimana mestinya.');
-    } else if (app.letterCode === 'F.24') {
-      y = drawKeyValueRows(
-        doc,
-        [
-          ['Nama', f.nama || app.applicantName],
-          ['Tempat/Tgl. Lahir', f.ttl || '-'],
-          ['Jenis Kelamin', f.jenisKelamin || '-'],
-          ['Agama', f.agama || '-'],
-          ['Status Perkawinan', f.statusPerkawinan || '-'],
-          ['Pekerjaan', f.pekerjaan || '-'],
-          ['Alamat', addrText],
-        ],
-        y,
-        kvLeftX,
-        kvColonX,
-        kvMaxW,
-        kvOpts
-      );
-      y += preset.secGap;
-      writeJustified(
-        `Benar yang bersangkutan adalah penduduk/warga sesuai alamat di atas, serta berdasarkan keterangan dari Ketua RT/RW setempat dan keterangan dari yang bersangkutan mempunyai usaha di bidang : "${f.bidangUsaha || '-'}".`,
-        preset.secGap,
-        8.5
-      );
-      writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :', 1.6, 8.5);
-      writeKeperluan(f.keperluan || def.defaultKeperluan);
-      writeJustified('Demikian, surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.', preset.secGap, 8.5);
-    } else if (app.letterCode === 'F.20') {
-      y = drawKeyValueRows(
-        doc,
-        [
-          ['Nama', f.nama || app.applicantName],
-          ['Tempat/Tgl. Lahir', f.ttl || '-'],
-          ['Jenis Kelamin', f.jenisKelamin || '-'],
-          ['Pekerjaan', f.pekerjaan || '-'],
-          ['Agama', f.agama || '-'],
-          ['Status', f.statusJandaDuda || '-'],
-          ['Alamat', addrText],
-        ],
-        y,
-        kvLeftX,
-        kvColonX,
-        kvMaxW,
-        kvOpts
-      );
-      y += preset.secGap;
-      writeJustified(
-        `Benar yang bersangkutan adalah penduduk/warga sesuai alamat di atas, serta berdasarkan keterangan dari Ketua RT/RW setempat dan keterangan dari yang bersangkutan, orang tersebut berstatus ${f.statusJandaDuda || 'Janda/Duda'}.`,
-        preset.secGap,
-        8.5
-      );
-      writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :', 1.6, 8.5);
-      writeKeperluan(f.keperluan || def.defaultKeperluan);
-      writeJustified('Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.', preset.secGap, 8.5);
-    } else if (app.letterCode === 'F.28') {
-      y = drawKeyValueRows(
-        doc,
-        [
-          ['Nama Pemilik', f.nama || app.applicantName],
-          ['NIK', f.nik || app.applicantNik || '-'],
-          ['Tempat/Tgl. Lahir', f.ttl || '-'],
-          ...(f.jenisKelamin ? [['Jenis Kelamin', f.jenisKelamin] as [string, string]] : []),
-          ...(f.statusPerkawinan ? [['Status Perkawinan', f.statusPerkawinan] as [string, string]] : []),
-          ...(f.agama ? [['Agama', f.agama] as [string, string]] : []),
-          ['Pekerjaan', f.pekerjaan || '-'],
-          ['Nama Usaha', f.namaUsaha || '-'],
-          ['Bidang Usaha', f.bidangUsaha || '-'],
-          [
-            'Alamat Usaha',
-            getCustomOrDefaultAddressLines(
-              f.alamatUsaha,
-              f.usahaAlamatSama === 'true',
-              fullAddress,
-              addrLines
-            ).join('\n'),
-          ],
-          ['Alamat Pemilik', addrText],
-        ],
-        y,
-        kvLeftX,
-        kvColonX,
-        kvMaxW,
-        kvOpts
-      );
-      y += preset.secGap;
-      writeJustified(
-        `Benar bahwa usaha "${f.namaUsaha || '-'}" milik yang bersangkutan tersebut di atas berdasarkan keterangan Ketua RT/RW setempat berdomisili di ${f.alamatUsaha || fullAddress} ${KELURAHAN_INFO.wilayahSuffix}.`,
-        preset.secGap,
-        8.5
-      );
-      writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :', 1.6, 8.5);
-      writeKeperluan(f.keperluan || def.defaultKeperluan);
-      writeJustified('Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.', preset.secGap, 8.5);
-    } else {
-      // F.19, F.27, F.38
-      const rows: [string, string][] =
-        app.letterCode === 'F.38'
-          ? [
-              ['Nama', f.nama || app.applicantName],
-              ['Tempat/Tgl. Lahir', f.ttl || '-'],
-              ['Status Perkawinan', f.statusPerkawinan || '-'],
-              ['Jenis Kelamin', f.jenisKelamin || '-'],
-              ['Agama', f.agama || '-'],
-              ['Pekerjaan', f.pekerjaan || '-'],
-              ['Alamat', addrText],
-            ]
-          : [
-              ['Nama', f.nama || app.applicantName],
-              ['NIK', f.nik || app.applicantNik || '-'],
-              ['Tempat/Tgl. Lahir', f.ttl || '-'],
-              ...(f.statusPerkawinan ? [['Status Perkawinan', f.statusPerkawinan] as [string, string]] : []),
-              ['Jenis Kelamin', f.jenisKelamin || '-'],
-              ['Agama', f.agama || '-'],
-              ['Pekerjaan', f.pekerjaan || '-'],
-              ['Alamat', addrText],
-            ];
-      y = drawKeyValueRows(doc, rows, y, kvLeftX, kvColonX, kvMaxW, kvOpts);
-      y += preset.secGap;
-      let bodyStatement = `Benar orang tersebut di atas adalah penduduk/warga ${KELURAHAN_INFO.wilayahSuffix}.`;
-      if (app.letterCode === 'F.19') {
-        bodyStatement = `Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut pernyataan yang bersangkutan serta keterangan Ketua RT/RW setempat benar berstatus Belum Menikah.`;
-      } else if (app.letterCode === 'F.27') {
-        bodyStatement = `Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut pernyataan yang bersangkutan serta keterangan Ketua RT/RW setempat saat ini Belum Memiliki Rumah.`;
-      } else if (app.letterCode === 'F.38') {
-        bodyStatement = `Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut pernyataan dari yang bersangkutan serta keterangan dari Ketua RT/RW setempat benar orang tersebut di atas Belum Bekerja.`;
-      }
-      writeJustified(bodyStatement, preset.secGap, 8.5);
-      writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :', 1.6, 8.5);
-      writeKeperluan(f.keperluan || def.defaultKeperluan);
-      writeJustified('Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.', preset.secGap, 8.5);
-    }
-
-    const fixedLines = (SIGNATORIES[app.assignedSignatoryId] || SIGNATORIES.LURAH).jabatanLine3 ? 3 : 2;
-    const sigStartY = y + (preset.kopCompact ? 4 : 5);
-    const naturalNipBaselineY = sigStartY + (fixedLines + 1) * preset.sigStep + preset.sigSpace;
-    const nipBaselineY = drawSignatureBlock(doc, app, sigStartY, {
-      fontSize: bodyFontSize,
-      lineStep: preset.sigStep,
-      sigSpace: preset.sigSpace,
-      compact: preset.kopCompact,
-    });
-    return { doc, nipBaselineY: Math.max(nipBaselineY, naturalNipBaselineY) };
+        textWidth,
+        indentMm,
+        bodyLineFactor,
+        true,
+        bodyFontSize
+      ) + gapAfter;
   };
 
-  let chosen = renderStandardA4(candidatePresets[candidatePresets.length - 1]);
-  for (const preset of candidatePresets) {
-    const attempt = renderStandardA4(preset);
-    if (attempt.nipBaselineY <= 284 && attempt.doc.getNumberOfPages() === 1) {
-      chosen = attempt;
-      break;
+  const writeKeperluan = (text: string, gapAfter = secGap) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(bodyFontSize);
+    doc.setLineHeightFactor(bodyLineFactor);
+    const kepLines = doc.splitTextToSize(`" ${text} "`, textWidth - 4) as string[];
+    doc.text(kepLines, pageCenterX, y, { align: 'center' });
+    y += kepLines.length * lineH + gapAfter;
+  };
+
+  if (app.letterCode === 'F.11') {
+    const asal = getF11AsalAlamatLines(f, app.lingkungan, app.rt, app.rw);
+    y = drawKeyValueRows(
+      doc,
+      [
+        ['Nama', f.nama || app.applicantName],
+        ['Tempat/Tgl. Lahir', f.ttl || '-'],
+        ['Jenis Kelamin', f.jenisKelamin || '-'],
+        ['Agama', f.agama || '-'],
+        ['Status Perkawinan', f.statusPerkawinan || '-'],
+        ['Pekerjaan', f.pekerjaan || '-'],
+        ['Alamat', `${asal.line1}\n${asal.line2}`],
+        ['Alamat Domisili', addrTextWithDot],
+      ],
+      y,
+      kvLeftX,
+      kvColonX,
+      kvMaxW,
+      kvOpts
+    );
+    y += secGap;
+    writeJustified(
+      `Bahwa orang tersebut menurut keterangan dari Ketua RT/RW setempat, benar saat ini tinggal/berdomisili di ${fullAddress} ${KELURAHAN_INFO.wilayahSuffix}.`,
+      secGap,
+      12
+    );
+    y =
+      drawIndentedParagraph(
+        doc,
+        'Surat keterangan ini akan dipergunakan untuk keperluan :',
+        leftMargin,
+        y,
+        textWidth,
+        12,
+        bodyLineFactor,
+        false,
+        bodyFontSize
+      ) + 1.6;
+    writeKeperluan(f.keperluan || def.defaultKeperluan, secGap);
+    writeJustified(
+      'Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.',
+      secGap,
+      12
+    );
+  } else if (app.letterCode === 'F.13') {
+    const sub = app.f13SubType || 'PT';
+    const rows: [string, string][] = [];
+    if (sub === 'PT') {
+      rows.push(['Nama PT', f.namaEntitas || '-'], ['Direktur', f.pimpinan || '-']);
+    } else if (sub === 'CV') {
+      rows.push(['Nama CV', f.namaEntitas || '-'], ['Direktur', f.pimpinan || '-']);
+    } else if (sub === 'LEMBAGA') {
+      rows.push(
+        ['Nama Lembaga', f.namaEntitas || '-'],
+        ['Ketua', f.ketua || '-'],
+        ['Sekretaris', f.sekretaris || '-'],
+        ['Bendahara', f.bendahara || '-']
+      );
+    } else if (sub === 'SEKOLAH') {
+      rows.push(
+        ['Nama Sekolah', f.namaEntitas || '-'],
+        ['Kepala Sekolah', f.pimpinan || '-'],
+        ['NPSN', f.npsn || '-']
+      );
+    } else {
+      rows.push(['Nama Kantor', f.namaEntitas || '-'], ['Kepala Dinas/Kantor', f.pimpinan || '-']);
     }
+    rows.push(['Alamat', addrText]);
+    y = drawKeyValueRows(doc, rows, y, kvLeftX, kvColonX, kvMaxW, kvOpts);
+    y += secGap;
+    writeJustified(
+      `Benar bahwa ${f.namaEntitas || '-'} tersebut di atas menurut sepengetahuan kami serta berdasarkan keterangan dari Ketua RT/RW setempat, benar beralamat/berdomisili di ${fullAddress} ${KELURAHAN_INFO.wilayahSuffix}.`
+    );
+    writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :', 1.6);
+    writeKeperluan(f.keperluan || def.defaultKeperluan);
+    writeJustified('Demikian, surat keterangan ini kami buat dengan sebenarnya untuk dapat dipergunakan sebagaimana mestinya.');
+  } else if (app.letterCode === 'F.22') {
+    y = drawKeyValueRows(
+      doc,
+      [
+        ['Nama', f.nama || app.applicantName],
+        ['Tempat / Tgl. Lahir', f.ttl || '-'],
+        ['Jenis Kelamin', f.jenisKelamin || '-'],
+        ['Agama', f.agama || '-'],
+        ['Status Perkawinan', f.statusPerkawinan || '-'],
+        ['Pekerjaan', f.pekerjaan || '-'],
+        ['Alamat', addrText],
+      ],
+      y,
+      kvLeftX,
+      kvColonX,
+      kvMaxW,
+      kvOpts
+    );
+    y += secGap;
+    writeJustified(
+      'Berdasarkan surat keterangan yang bersangkutan dan diketahui RT/RW setempat, orang tersebut di atas adalah benar warga penduduk Kelurahan Mekarsari Kecamatan Banjar Kota Banjar, dan yang bersangkutan benar pada saat ini merupakan keluarga TIDAK MAMPU, dan merupakan orang tua/wali dari :',
+      secGap
+    );
+    y = drawKeyValueRows(
+      doc,
+      [
+        ['Nama', f.anakNama || '-'],
+        ['NIK', f.anakNik || '-'],
+        ['Tempat Tgl. Lahir', f.anakTtl || '-'],
+        ['Jenis Kelamin', f.anakJk || '-'],
+        [
+          'Alamat',
+          getCustomOrDefaultAddressLines(
+            f.anakAlamat,
+            f.anakAlamatSama === 'true',
+            fullAddress,
+            addrLines
+          ).join('\n'),
+        ],
+      ],
+      y,
+      kvLeftX,
+      kvColonX,
+      kvMaxW,
+      kvOpts
+    );
+    y += secGap;
+    writeJustified('Surat keterangan ini dipergunakan untuk :', 1.6);
+    writeKeperluan(f.keperluan || def.defaultKeperluan);
+    writeJustified('Demikian Surat Keterangan ini kami buat untuk dipergunakan sebagaimana mestinya.');
+  } else if (app.letterCode === 'F.23') {
+    const nominal = Number(String(f.penghasilanNominal || '0').replace(/[^\d]/g, ''));
+    const terbilang = f.penghasilanTerbilang?.trim() || numberToIndonesianWords(nominal);
+    y = drawKeyValueRows(
+      doc,
+      [
+        ['Nama', f.nama || app.applicantName],
+        ['Tempat/Tgl. Lahir', f.ttl || '-'],
+        ['Jenis Kelamin', f.jenisKelamin || '-'],
+        ['Agama', f.agama || '-'],
+        ['Pekerjaan', f.pekerjaan || '-'],
+        ['Alamat', addrText],
+      ],
+      y,
+      kvLeftX,
+      kvColonX,
+      kvMaxW,
+      kvOpts
+    );
+    y += secGap;
+    writeJustified(
+      `Orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari Kecamatan Banjar Kota Banjar, menurut keterangan dari yang bersangkutan dan berdasarkan keterangan dari RT/RW setempat, saat ini mempunyai penghasilan sebesar Rp. ${formatRupiah(nominal)},- (${terbilang}) per bulan.`
+    );
+    writeJustified('Surat keterangan ini akan dipergunakan untuk :', 1.6);
+    writeKeperluan(f.keperluan || def.defaultKeperluan);
+    writeJustified('Demikian surat keterangan ini kami buat untuk dapat dipergunakan sebagaimana mestinya.');
+  } else if (app.letterCode === 'F.24') {
+    y = drawKeyValueRows(
+      doc,
+      [
+        ['Nama', f.nama || app.applicantName],
+        ['Tempat/Tgl. Lahir', f.ttl || '-'],
+        ['Jenis Kelamin', f.jenisKelamin || '-'],
+        ['Agama', f.agama || '-'],
+        ['Status Perkawinan', f.statusPerkawinan || '-'],
+        ['Pekerjaan', f.pekerjaan || '-'],
+        ['Alamat', addrText],
+      ],
+      y,
+      kvLeftX,
+      kvColonX,
+      kvMaxW,
+      kvOpts
+    );
+    y += secGap;
+    writeJustified(
+      `Benar yang bersangkutan adalah penduduk/warga sesuai alamat di atas, serta berdasarkan keterangan dari Ketua RT/RW setempat dan keterangan dari yang bersangkutan mempunyai usaha di bidang : "${f.bidangUsaha || '-'}".`,
+      secGap,
+      8.5
+    );
+    writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :', 1.6, 8.5);
+    writeKeperluan(f.keperluan || def.defaultKeperluan);
+    writeJustified('Demikian, surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.', secGap, 8.5);
+  } else if (app.letterCode === 'F.20') {
+    y = drawKeyValueRows(
+      doc,
+      [
+        ['Nama', f.nama || app.applicantName],
+        ['Tempat/Tgl. Lahir', f.ttl || '-'],
+        ['Jenis Kelamin', f.jenisKelamin || '-'],
+        ['Pekerjaan', f.pekerjaan || '-'],
+        ['Agama', f.agama || '-'],
+        ['Status', f.statusJandaDuda || '-'],
+        ['Alamat', addrText],
+      ],
+      y,
+      kvLeftX,
+      kvColonX,
+      kvMaxW,
+      kvOpts
+    );
+    y += secGap;
+    writeJustified(
+      `Benar yang bersangkutan adalah penduduk/warga sesuai alamat di atas, serta berdasarkan keterangan dari Ketua RT/RW setempat dan keterangan dari yang bersangkutan, orang tersebut berstatus ${f.statusJandaDuda || 'Janda/Duda'}.`,
+      secGap,
+      8.5
+    );
+    writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :', 1.6, 8.5);
+    writeKeperluan(f.keperluan || def.defaultKeperluan);
+    writeJustified('Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.', secGap, 8.5);
+  } else if (app.letterCode === 'F.28') {
+    y = drawKeyValueRows(
+      doc,
+      [
+        ['Nama Pemilik', f.nama || app.applicantName],
+        ['NIK', f.nik || app.applicantNik || '-'],
+        ['Tempat/Tgl. Lahir', f.ttl || '-'],
+        ...(f.jenisKelamin ? [['Jenis Kelamin', f.jenisKelamin] as [string, string]] : []),
+        ...(f.statusPerkawinan ? [['Status Perkawinan', f.statusPerkawinan] as [string, string]] : []),
+        ...(f.agama ? [['Agama', f.agama] as [string, string]] : []),
+        ['Pekerjaan', f.pekerjaan || '-'],
+        ['Nama Usaha', f.namaUsaha || '-'],
+        ['Bidang Usaha', f.bidangUsaha || '-'],
+        [
+          'Alamat Usaha',
+          getCustomOrDefaultAddressLines(
+            f.alamatUsaha,
+            f.usahaAlamatSama === 'true',
+            fullAddress,
+            addrLines
+          ).join('\n'),
+        ],
+        ['Alamat Pemilik', addrText],
+      ],
+      y,
+      kvLeftX,
+      kvColonX,
+      kvMaxW,
+      kvOpts
+    );
+    y += secGap;
+    writeJustified(
+      `Benar bahwa usaha "${f.namaUsaha || '-'}" milik yang bersangkutan tersebut di atas berdasarkan keterangan Ketua RT/RW setempat berdomisili di ${f.alamatUsaha || fullAddress} ${KELURAHAN_INFO.wilayahSuffix}.`,
+      secGap,
+      8.5
+    );
+    writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :', 1.6, 8.5);
+    writeKeperluan(f.keperluan || def.defaultKeperluan);
+    writeJustified('Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.', secGap, 8.5);
+  } else {
+    // F.19, F.27, F.38
+    const rows: [string, string][] =
+      app.letterCode === 'F.38'
+        ? [
+            ['Nama', f.nama || app.applicantName],
+            ['Tempat/Tgl. Lahir', f.ttl || '-'],
+            ['Status Perkawinan', f.statusPerkawinan || '-'],
+            ['Jenis Kelamin', f.jenisKelamin || '-'],
+            ['Agama', f.agama || '-'],
+            ['Pekerjaan', f.pekerjaan || '-'],
+            ['Alamat', addrText],
+          ]
+        : [
+            ['Nama', f.nama || app.applicantName],
+            ['NIK', f.nik || app.applicantNik || '-'],
+            ['Tempat/Tgl. Lahir', f.ttl || '-'],
+            ...(f.statusPerkawinan ? [['Status Perkawinan', f.statusPerkawinan] as [string, string]] : []),
+            ['Jenis Kelamin', f.jenisKelamin || '-'],
+            ['Agama', f.agama || '-'],
+            ['Pekerjaan', f.pekerjaan || '-'],
+            ['Alamat', addrText],
+          ];
+    y = drawKeyValueRows(doc, rows, y, kvLeftX, kvColonX, kvMaxW, kvOpts);
+    y += secGap;
+    let bodyStatement = `Benar orang tersebut di atas adalah penduduk/warga ${KELURAHAN_INFO.wilayahSuffix}.`;
+    if (app.letterCode === 'F.19') {
+      bodyStatement = `Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut pernyataan yang bersangkutan serta keterangan Ketua RT/RW setempat benar berstatus Belum Menikah.`;
+    } else if (app.letterCode === 'F.27') {
+      bodyStatement = `Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut pernyataan yang bersangkutan serta keterangan Ketua RT/RW setempat saat ini Belum Memiliki Rumah.`;
+    } else if (app.letterCode === 'F.38') {
+      bodyStatement = `Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut pernyataan dari yang bersangkutan serta keterangan dari Ketua RT/RW setempat benar orang tersebut di atas Belum Bekerja.`;
+    }
+    writeJustified(bodyStatement, secGap, 8.5);
+    writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :', 1.6, 8.5);
+    writeKeperluan(f.keperluan || def.defaultKeperluan);
+    writeJustified('Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.', secGap, 8.5);
+  }
+
+  if (isF22) {
+    drawSignatureBlock(doc, app, y + 2.5, {
+      lineStep: 5.1,
+      sigSpace: 20,
+      maxNipBaselineY: 286,
+    });
+  } else {
+    drawSignatureBlock(doc, app, y + 6);
   }
 
   return finalizeOfficialPdf(
-    new Uint8Array(chosen.doc.output('arraybuffer')),
+    new Uint8Array(doc.output('arraybuffer')),
     `${app.letterCode} - ${app.letterTitle} - ${app.applicantName}`,
     'a4-portrait'
   );

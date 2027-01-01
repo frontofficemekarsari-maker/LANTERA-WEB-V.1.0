@@ -101,29 +101,43 @@ export default function App() {
       setApplications(apps);
       setSupervisors(supList);
 
-      if (activeUser.role === 'ADMIN' || activeUser.role === 'SUPERVISOR' || activeUser.role === 'FRONT_OFFICE') {
+      if (
+        activeUser.role === 'ADMIN' ||
+        activeUser.role === 'MANAGER' ||
+        activeUser.role === 'SUPERVISOR' ||
+        activeUser.role === 'FRONT_OFFICE'
+      ) {
         const logs = await listLogAktivitas(150).catch(() => []);
         setLogAktivitas(logs);
       } else {
         setLogAktivitas([]);
       }
 
-      if (activeUser.role === 'ADMIN') {
-        const [stRes, rstRes] = await Promise.allSettled([
-          listPetugasAccounts(),
-          listResetRequestsFirestore(),
-        ]);
-        if (stRes.status === 'fulfilled') {
-          setStaffList(stRes.value);
+      if (activeUser.role === 'ADMIN' || activeUser.role === 'MANAGER') {
+        const stPromise = listPetugasAccounts();
+        if (activeUser.role === 'ADMIN') {
+          const [stRes, rstRes] = await Promise.allSettled([
+            stPromise,
+            listResetRequestsFirestore(),
+          ]);
+          if (stRes.status === 'fulfilled') {
+            setStaffList(stRes.value);
+          } else {
+            setDataError(
+              stRes.reason instanceof Error
+                ? stRes.reason.message
+                : 'Gagal memuat daftar akun petugas dari Firestore.'
+            );
+          }
+          if (rstRes.status === 'fulfilled') {
+            setResetRequests(rstRes.value);
+          }
         } else {
-          setDataError(
-            stRes.reason instanceof Error
-              ? stRes.reason.message
-              : 'Gagal memuat daftar akun petugas dari Firestore.'
-          );
-        }
-        if (rstRes.status === 'fulfilled') {
-          setResetRequests(rstRes.value);
+          // MANAGER loads staff list read-only; degrade gracefully if temporarily unavailable
+          const stRes = await Promise.allSettled([stPromise]);
+          if (stRes[0].status === 'fulfilled') {
+            setStaffList(stRes[0].value);
+          }
         }
       }
     } catch (err) {
@@ -157,7 +171,12 @@ export default function App() {
 
   const refreshLogs = useCallback(async () => {
     if (!user) return;
-    if (user.role === 'ADMIN' || user.role === 'SUPERVISOR' || user.role === 'FRONT_OFFICE') {
+    if (
+      user.role === 'ADMIN' ||
+      user.role === 'MANAGER' ||
+      user.role === 'SUPERVISOR' ||
+      user.role === 'FRONT_OFFICE'
+    ) {
       const logs = await listLogAktivitas(150).catch(() => []);
       setLogAktivitas(logs);
     }
@@ -308,6 +327,7 @@ export default function App() {
             return false;
           }
           if (user.role === 'SUPERVISOR' && a.status !== 'SUBMITTED_TO_SUPERVISOR') return false;
+          if (user.role === 'MANAGER') return false;
           if (user.role === 'WARGA' && !a.status.startsWith('REJECTED')) return false;
         } else if (a.status !== statusFilter) {
           return false;
@@ -356,14 +376,19 @@ export default function App() {
   const canSubmitNew =
     user.role === 'WARGA' || user.role === 'FRONT_OFFICE' || user.role === 'ADMIN';
   const canViewRecaps = user.role !== 'WARGA';
-  const canViewCharts = user.role === 'ADMIN';
+  const canViewCharts = user.role === 'ADMIN' || user.role === 'MANAGER';
   const pendingResetCount = resetRequests.filter((r) => r.status === 'PENDING').length;
 
   const navItems: { id: NavSection; label: string; icon: React.ReactNode; show: boolean }[] = [
     { id: 'DASHBOARD', label: 'Permohonan Surat', icon: <FileText className="w-4 h-4" />, show: true },
     {
       id: 'REKAP',
-      label: user.role === 'ADMIN' ? 'Database & Rekap' : 'Rekap Layanan Saya',
+      label:
+        user.role === 'ADMIN'
+          ? 'Database & Rekap'
+          : user.role === 'MANAGER'
+          ? 'Rekap Layanan'
+          : 'Rekap Layanan Saya',
       icon: <FileSpreadsheet className="w-4 h-4" />,
       show: canViewRecaps,
     },
@@ -386,7 +411,9 @@ export default function App() {
       ? `Ketua RW ${user.rw || '-'}`
       : user.role === 'SUPERVISOR' && resolvedSupervisorSignatory
       ? `Supervisor · ${SIGNATORIES[resolvedSupervisorSignatory].label}`
-      : ROLE_LABELS[user.role];
+      : user.role === 'MANAGER'
+      ? 'Manager (Lurah)'
+      : ROLE_LABELS[user.role] || user.role;
 
   return (
     <div className="min-h-screen bg-slate-50 flex">
@@ -589,7 +616,9 @@ export default function App() {
                     className="w-full sm:w-auto px-2.5 sm:px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                   >
                     <option value="ALL">Semua Status</option>
-                    <option value="ACTION_NEEDED">Perlu Tindakan Saya</option>
+                    {user.role !== 'MANAGER' && (
+                      <option value="ACTION_NEEDED">Perlu Tindakan Saya</option>
+                    )}
                     <option value="SUBMITTED_TO_RT">Menunggu RT</option>
                     <option value="SUBMITTED_TO_RW">Menunggu RW</option>
                     <option value="SUBMITTED_TO_FO">Menunggu Front Office</option>
@@ -673,7 +702,7 @@ export default function App() {
                                   {app.letterTitle}
                                 </div>
                                 <div className="text-[11px] text-slate-500 mt-0.5">
-                                  {app.attachments.length} lampiran · {SIGNATORIES[app.assignedSignatoryId]?.label}
+                                  {app.attachments.length} lampiran · {SIGNATORIES[app.assignedSignatoryId]?.label || app.assignedSignatoryId || '-'}
                                 </div>
                               </td>
                               <td className="px-5 py-3.5">

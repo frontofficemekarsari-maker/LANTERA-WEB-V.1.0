@@ -20,14 +20,18 @@ import {
   F13_SUBTYPES,
   formatDateTimeId,
   formatRupiah,
+  formatSignatoryDropdownLabel,
   getAttachmentInfo,
+  isValidSignatoryId,
   LETTER_MAP,
   matchesSupervisorAssignment,
   ROLE_LABELS,
   RT_DECLARATION_TEXT,
   RW_DECLARATION_TEXT,
+  normalizeSupervisorSignatoryId,
   SIGNATORIES,
   SIGNATORY_LIST,
+  SUPERVISOR_SIGNATORY_LIST,
   STATUS_LABELS,
 } from '../constants/lantera';
 import { api, getSessionToken } from '../lib/api';
@@ -265,11 +269,24 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
   const [declarationChecked, setDeclarationChecked] = useState(false);
   const [actionNote, setActionNote] = useState('');
   const [chosenSignatory, setChosenSignatory] = useState<SignatoryId>(
-    application.assignedSignatoryId || 'LURAH'
+    isValidSignatoryId(application.assignedSignatoryId)
+      ? application.assignedSignatoryId
+      : 'SEKLUR'
+  );
+  const [bypassSignatory, setBypassSignatory] = useState<SignatoryId>(
+    normalizeSupervisorSignatoryId(application.assignedSignatoryId)
   );
   const [chosenSupervisor, setChosenSupervisor] = useState(
     application.assignedSupervisorUsername || ''
   );
+  const activeSupervisorOptions = supervisors.filter((sup) => {
+    const uname = (sup.username || '').trim().toLowerCase();
+    if (sup.signatoryId === 'LURAH') return false;
+    if (uname === 'lurah-mekarsari' || uname === 'lurah_mekarsari' || (uname.includes('lurah') && uname.includes('mekarsari'))) {
+      return false;
+    }
+    return true;
+  });
 
   const [bypassOpen, setBypassOpen] = useState(false);
   const [bypassTarget, setBypassTarget] = useState<ApplicationStatus>('SUBMITTED_TO_FO');
@@ -291,10 +308,12 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
 
   const canPreviewOfficialLetter =
     user.role === 'ADMIN' ||
+    user.role === 'MANAGER' ||
     user.role === 'FRONT_OFFICE' ||
     user.role === 'SUPERVISOR';
   const canSendWhatsAppNotification =
     user.role === 'ADMIN' ||
+    user.role === 'MANAGER' ||
     user.role === 'FRONT_OFFICE' ||
     user.role === 'SUPERVISOR' ||
     user.role === 'KETUA_RT' ||
@@ -311,6 +330,7 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
     user.role === 'SUPERVISOR' &&
     application.status === 'SUBMITTED_TO_SUPERVISOR' &&
     matchesSupervisorAssignment(application, user);
+  const isManagerMonitoring = user.role === 'MANAGER';
   const canAdminBypass =
     user.role === 'ADMIN' &&
     application.status !== 'READY_TO_PRINT' &&
@@ -410,7 +430,7 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
       const updated = await bypassPermohonan(user, application.id, {
         targetStatus: bypassTarget,
         note: bypassReason.trim(),
-        assignedSignatoryId: chosenSignatory,
+        assignedSignatoryId: bypassSignatory,
       });
       onUpdated(updated);
       setBypassOpen(false);
@@ -626,6 +646,10 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
   };
 
   const handleDelete = async () => {
+    if (user.role !== 'ADMIN') {
+      setNotice({ type: 'err', text: 'Hanya Admin yang dapat menghapus permohonan.' });
+      return;
+    }
     setBusy(true);
     try {
       await deletePermohonan(user, application.id);
@@ -802,11 +826,11 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                   <option value="READY_TO_PRINT">Langsung Siap Cetak</option>
                 </select>
                 <select
-                  value={chosenSignatory}
-                  onChange={(e) => setChosenSignatory(e.target.value as SignatoryId)}
+                  value={bypassSignatory}
+                  onChange={(e) => setBypassSignatory(e.target.value as SignatoryId)}
                   className="px-3 py-2 text-xs bg-white border border-amber-300 rounded-lg"
                 >
-                  {SIGNATORY_LIST.map((s) => (
+                  {SUPERVISOR_SIGNATORY_LIST.map((s) => (
                     <option key={s.id} value={s.id}>
                       Penandatangan: {s.label}
                     </option>
@@ -1265,11 +1289,21 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                 </div>
               </div>
 
+              {/* Read-only Monitoring Notice for Manager (Lurah) */}
+              {isManagerMonitoring && (
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed">
+                  <strong className="text-slate-900">Akses Hanya Baca:</strong> Akun Manager (Lurah) dapat melihat detail permohonan, lampiran, dan pratinjau surat tanpa memverifikasi, mengubah, atau menghapus berkas.
+                </div>
+              )}
+
               {/* Verification Action Box */}
-              {(canVerifyAsRt || canVerifyAsRw || canVerifyAsFo || canVerifyAsSupervisor) && (
+              {(canVerifyAsRt ||
+                canVerifyAsRw ||
+                canVerifyAsFo ||
+                canVerifyAsSupervisor) && (
                 <div className="p-5 rounded-xl bg-slate-50 border border-slate-200 space-y-4">
                   <h3 className="text-sm font-bold text-slate-900">
-                    Tindakan Verifikasi ({ROLE_LABELS[user.role]})
+                    Tindakan Verifikasi ({ROLE_LABELS[user.role] || user.role})
                   </h3>
 
                   {canVerifyAsRt && (
@@ -1300,7 +1334,7 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Pilih Pejabat Penandatangan (Supervisor)
+                          Pilih Pejabat Penandatangan
                         </label>
                         <select
                           value={chosenSignatory}
@@ -1309,12 +1343,12 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                         >
                           {SIGNATORY_LIST.map((s) => (
                             <option key={s.id} value={s.id}>
-                              {s.label} — {s.name}
+                              {formatSignatoryDropdownLabel(s)}
                             </option>
                           ))}
                         </select>
                       </div>
-                      {supervisors.length > 0 && (
+                      {activeSupervisorOptions.length > 0 && (
                         <div>
                           <label className="block text-xs font-semibold text-slate-700 mb-1">
                             Akun Supervisor (Opsional)
@@ -1325,7 +1359,7 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                             className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
                           >
                             <option value="">Sesuai jabatan pejabat</option>
-                            {supervisors.map((sup) => (
+                            {activeSupervisorOptions.map((sup) => (
                               <option key={sup.username} value={sup.username}>
                                 {sup.displayName} ({sup.username})
                               </option>
@@ -1510,7 +1544,7 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
                       >
                         <div>
                           <span className="font-semibold text-slate-900">{log.actorName}</span>{' '}
-                          <span className="text-slate-500">· {ROLE_LABELS[log.actorRole]}</span>
+                          <span className="text-slate-500">· {ROLE_LABELS[log.actorRole] || String(log.actorRole || 'Petugas')}</span>
                           <span className={`font-semibold ${actionBadge.cls}`}>
                             {' '}· {actionBadge.label}
                           </span>

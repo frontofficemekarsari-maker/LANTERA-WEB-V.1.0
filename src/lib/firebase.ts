@@ -18,7 +18,8 @@ import {
   setDoc,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import type { SessionUser, SignatoryId, UserRole } from '../types/lantera';
+import { isValidSignatoryId, normalizeUserRole } from '../constants/lantera';
+import type { SessionUser } from '../types/lantera';
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export const DEFAULT_FIRESTORE_DB_ID = 'ai-studio-b3face69-9e11-4a57-8d17-6bcf672fa193';
@@ -307,7 +308,12 @@ export async function resolveSessionFromFirebaseUser(
         await signOut(auth).catch(() => {});
         throw new Error('Akun petugas ini sedang dinonaktifkan oleh Admin.');
       }
-      const role = String(data.role || 'WARGA') as UserRole;
+      const role = normalizeUserRole(data.role);
+      const safeSignatoryId =
+        isValidSignatoryId(data.signatoryId) &&
+        !(role === 'SUPERVISOR' && data.signatoryId === 'LURAH')
+          ? data.signatoryId
+          : undefined;
       return {
         id: fbUser.uid,
         username: String(data.username || fbUser.email || fbUser.uid),
@@ -318,8 +324,7 @@ export async function resolveSessionFromFirebaseUser(
         rt: typeof data.rt === 'string' ? data.rt : undefined,
         rw: typeof data.rw === 'string' ? data.rw : undefined,
         lingkungan: typeof data.lingkungan === 'string' ? data.lingkungan : undefined,
-        signatoryId:
-          typeof data.signatoryId === 'string' ? (data.signatoryId as SignatoryId) : undefined,
+        signatoryId: safeSignatoryId,
         authProvider:
           fbUser.providerData?.some((p) => p.providerId === 'google.com') ? 'GOOGLE' : 'LOCAL',
       };

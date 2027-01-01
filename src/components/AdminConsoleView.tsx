@@ -36,20 +36,27 @@ import {
   type OfficialRekapIdentity,
 } from '../lib/rekapExport';
 import {
+  canMonitorAllRekap,
   formatDateTimeId,
   getLingkunganForRw,
   getRtOptionsForRw,
   getRwOptionsForLingkungan,
+  isLurahManagerAccount,
+  LEGACY_ARCHIVE_SIGNATORY_MAP,
   LETTER_DEFINITIONS,
   LINGKUNGAN_OPTIONS,
   matchesSupervisorAssignment,
+  MONITORED_JABATAN_LIST,
+  MONITORED_SUBORDINATE_JABATAN_LIST,
+  normalizeStaffRole,
   resolveSupervisorSignatoryId,
   ROLE_LABELS,
   RW_OPTIONS,
   SIGNATORIES,
-  SIGNATORY_LIST,
   STATUS_LABELS,
+  SUPERVISOR_SIGNATORY_LIST,
   WILAYAH_DIRECTORY,
+  type MonitoredJabatanKey,
   type WilayahOfficial,
 } from '../constants/lantera';
 import { sendStaffPasswordResetEmail } from '../lib/firebase';
@@ -99,6 +106,8 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   onResetTrial,
   onSelectApp,
 }) => {
+  const canMonitorAll = isAdmin || canMonitorAllRekap(currentUser.role);
+
   // Recap filters
   const [period, setPeriod] = useState<'HARIAN' | 'BULANAN' | 'TAHUNAN'>('BULANAN');
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -107,7 +116,8 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   const [filterCode, setFilterCode] = useState('ALL');
   const [filterRw, setFilterRw] = useState('ALL');
   const [filterLingk, setFilterLingk] = useState('ALL');
-  const [recapRoleFilter, setRecapRoleFilter] = useState<'ALL' | 'FRONT_OFFICE' | 'SUPERVISOR' | 'KETUA_RW' | 'KETUA_RT'>('ALL');
+  const [filterJabatan, setFilterJabatan] = useState<'ALL' | MonitoredJabatanKey>('ALL');
+  const [recapRoleFilter, setRecapRoleFilter] = useState<'ALL' | 'FRONT_OFFICE' | 'SUPERVISOR' | 'MANAGER' | 'KETUA_RW' | 'KETUA_RT'>('ALL');
   const [recapSearch, setRecapSearch] = useState('');
   const [expandedAccountKeys, setExpandedAccountKeys] = useState<Record<string, boolean>>({});
   const [selectedOfficialAccountKey, setSelectedOfficialAccountKey] = useState<string>('__GLOBAL__');
@@ -129,7 +139,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   const [newRt, setNewRt] = useState('001');
   const [newRw, setNewRw] = useState('001');
   const [newLingk, setNewLingk] = useState(LINGKUNGAN_OPTIONS[0]);
-  const [newSignatory, setNewSignatory] = useState<SignatoryId>('LURAH');
+  const [newSignatory, setNewSignatory] = useState<SignatoryId>('SEKLUR');
   const [newPhone, setNewPhone] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [staffNotice, setStaffNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -182,15 +192,6 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   const normalizeActorKey = (raw?: string): string =>
     (raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
-  const normalizeStaffRole = (raw?: string): Exclude<UserRole, 'WARGA'> => {
-    if (raw === 'RT') return 'KETUA_RT';
-    if (raw === 'RW') return 'KETUA_RW';
-    if (raw === 'FRONT_OFFICE' || raw === 'SUPERVISOR' || raw === 'KETUA_RT' || raw === 'KETUA_RW' || raw === 'ADMIN') {
-      return raw;
-    }
-    return 'KETUA_RT';
-  };
-
   const isInSelectedPeriod = (iso?: string): boolean => {
     const value = iso || '';
     if (period === 'HARIAN') return value.slice(0, 10) === selectedDate;
@@ -207,6 +208,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     signatoryId?: SignatoryId;
   }): string => {
     if (acc.role === 'FRONT_OFFICE') return 'Layanan Loket';
+    if (acc.role === 'MANAGER') return 'Pimpinan / Lurah';
     if (acc.role === 'SUPERVISOR') {
       const sigId = resolveSupervisorSignatoryId(acc);
       return sigId ? SIGNATORIES[sigId].label : 'Supervisor';
@@ -217,7 +219,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     if (acc.role === 'KETUA_RT') {
       return `RT ${acc.rt || '-'} / RW ${acc.rw || '-'}`;
     }
-    return ROLE_LABELS[acc.role];
+    return ROLE_LABELS[acc.role] || acc.role;
   };
 
   type ServiceStatusCounts = {
@@ -278,15 +280,49 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     if (role === 'SUPERVISOR') {
       return status === 'SUBMITTED_TO_SUPERVISOR' ? 'belumDiproses' : 'disetujui';
     }
+    if (role === 'MANAGER') {
+      return 'disetujui';
+    }
     return 'belumDiproses';
   };
 
   const roleSortOrder: Record<Exclude<UserRole, 'WARGA'>, number> = {
     FRONT_OFFICE: 1,
     SUPERVISOR: 2,
-    KETUA_RW: 3,
-    KETUA_RT: 4,
-    ADMIN: 5,
+    MANAGER: 3,
+    KETUA_RW: 4,
+    KETUA_RT: 5,
+    ADMIN: 6,
+  };
+
+  const classifyFoSlot = (raw?: string): 'FO_1' | 'FO_2' | null => {
+    const val = (raw || '').trim();
+    if (!val) return null;
+    const lower = val.toLowerCase();
+    if (
+      lower === 'front.office_01' ||
+      lower === 'front.office.01' ||
+      lower.includes('office_01') ||
+      lower.includes('office 01') ||
+      lower.includes('office 1') ||
+      /\bfo\s*0?1\b/.test(lower)
+    ) {
+      return 'FO_1';
+    }
+    if (
+      lower === 'front.office_02' ||
+      lower === 'front.office.02' ||
+      lower.includes('office_02') ||
+      lower.includes('office 02') ||
+      lower.includes('office 2') ||
+      /\bfo\s*0?2\b/.test(lower)
+    ) {
+      return 'FO_2';
+    }
+    const jab = formatOfficialJabatan({ role: 'FRONT_OFFICE', username: val });
+    if (jab === 'Front Office 1') return 'FO_1';
+    if (jab === 'Front Office 2') return 'FO_2';
+    return null;
   };
 
   // Lookup map to map permohonan history entries to exact Firebase Auth UID via log_aktivitas
@@ -335,7 +371,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
       }
     };
 
-    if (isAdmin) {
+    if (canMonitorAll) {
       for (const s of staffList) {
         const normalizedRole = normalizeStaffRole(s.role);
         if (normalizedRole === 'ADMIN') continue;
@@ -420,7 +456,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
       row.totalSurat += 1;
       row.apps.push(app);
 
-      if (!isAdmin && row.key === seedAccounts[0]?.key) {
+      if (!canMonitorAll && row.key === seedAccounts[0]?.key) {
         touchedIds.add(app.id);
       }
     };
@@ -440,13 +476,13 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
       if (mappedUid) {
         const hit = byUid.get(mappedUid);
         if (hit && hit.role === 'FRONT_OFFICE') return hit;
-        if (!isAdmin) return null;
+        if (!canMonitorAll) return null;
       }
 
       const nameHit = byRoleName.get(`FRONT_OFFICE|${normName}`);
       if (nameHit) return nameHit;
 
-      if (!isAdmin) return null;
+      if (!canMonitorAll) return null;
 
       if (normName) {
         const fallbackKey = `hist:FRONT_OFFICE:${normName}`;
@@ -471,9 +507,49 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
       return null;
     };
 
+    const getOrCreateSupervisorFallback = (
+      usernameRaw?: string,
+      displayNameRaw?: string,
+      signatoryIdRaw?: SignatoryId
+    ): AccountRecapRow | null => {
+      if (!canMonitorAll) return null;
+      const cleanUser = (usernameRaw || '').trim();
+      const normUser = normalizeActorKey(cleanUser);
+      const resolvedSig =
+        signatoryIdRaw && signatoryIdRaw in SIGNATORIES
+          ? signatoryIdRaw
+          : normUser in LEGACY_ARCHIVE_SIGNATORY_MAP
+          ? LEGACY_ARCHIVE_SIGNATORY_MAP[normUser]
+          : undefined;
+      if (!normUser && !resolvedSig) return null;
+      const fallbackKey = `hist:SUPERVISOR:${normUser || resolvedSig}`;
+      const existingFallback = byKey.get(fallbackKey);
+      if (existingFallback) return existingFallback;
+      const sigLabel = resolvedSig ? SIGNATORIES[resolvedSig].label : 'Supervisor';
+      const isLurahDocSignatory = resolvedSig === 'LURAH';
+      const fallbackRow: AccountRecapRow = {
+        key: fallbackKey,
+        id: '',
+        username: cleanUser || (isLurahDocSignatory ? 'Lurah-mekarsari' : resolvedSig || 'arsip'),
+        displayName: isLurahDocSignatory
+          ? SIGNATORIES.LURAH.name
+          : (displayNameRaw || cleanUser || sigLabel).trim(),
+        role: isLurahDocSignatory ? 'MANAGER' : 'SUPERVISOR',
+        scopeLabel: isLurahDocSignatory ? sigLabel : `${sigLabel} (Arsip)`,
+        signatoryId: resolvedSig,
+        active: isLurahDocSignatory,
+        byLetterCode: {},
+        statusTotals: createEmptyServiceCounts(),
+        totalSurat: 0,
+        apps: [],
+      };
+      registerAccount(fallbackRow);
+      return fallbackRow;
+    };
+
     for (const app of applications) {
       if (filterCode !== 'ALL' && app.letterCode !== filterCode) continue;
-      if (isAdmin) {
+      if (canMonitorAll) {
         if (filterRw !== 'ALL' && app.rw !== filterRw) continue;
         if (filterLingk !== 'ALL' && app.lingkungan !== filterLingk) continue;
       } else {
@@ -489,9 +565,11 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
       // Territorial / signatory accounts: count each distinct application in their scope created in selected period
       if (isInSelectedPeriod(app.createdAt)) {
+        let matchedSupervisorRow = false;
         for (const row of seedAccounts) {
           if (row.role === 'SUPERVISOR' && matchesSupervisorAssignment(app, row)) {
             addAppToRow(row, app);
+            matchedSupervisorRow = true;
           } else if (row.role === 'KETUA_RW' && row.rw && app.rw === row.rw) {
             addAppToRow(row, app);
           } else if (
@@ -503,6 +581,18 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
           ) {
             addAppToRow(row, app);
           }
+        }
+        // Keep historical / deleted SPV assignments safely visible in recap for Admin & Manager
+        if (canMonitorAll && !matchedSupervisorRow && (app.assignedSignatoryId || app.assignedSupervisorUsername)) {
+          const sigRaw = app.assignedSignatoryId && app.assignedSignatoryId in SIGNATORIES
+            ? (app.assignedSignatoryId as SignatoryId)
+            : undefined;
+          const fallbackSup = getOrCreateSupervisorFallback(
+            app.assignedSupervisorUsername,
+            app.assignedSupervisorUsername || (sigRaw ? SIGNATORIES[sigRaw].label : 'Supervisor Lama'),
+            sigRaw
+          );
+          if (fallbackSup) addAppToRow(fallbackSup, app);
         }
       }
 
@@ -516,9 +606,25 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
       for (const entry of app.history || []) {
         if (!isInSelectedPeriod(entry.timestamp)) continue;
-        if (entry.actorRole !== 'FRONT_OFFICE') continue;
-        const target = resolveFrontOfficeHistoryTarget(app, entry);
-        if (target) addAppToRow(target, app);
+        if (entry.actorRole === 'FRONT_OFFICE') {
+          const target = resolveFrontOfficeHistoryTarget(app, entry);
+          if (target) addAppToRow(target, app);
+        } else if (canMonitorAll && entry.actorRole === 'SUPERVISOR') {
+          const normName = normalizeActorKey(entry.actorName);
+          const mappedUid =
+            logActorUidLookup.exact.get(`${app.id}|${entry.action}|${entry.timestamp}`) ||
+            logActorUidLookup.byName.get(`${app.id}|${entry.action}|${normName}`);
+          const hit = (mappedUid ? byUid.get(mappedUid) : undefined) || byRoleName.get(`SUPERVISOR|${normName}`);
+          if (hit && hit.role === 'SUPERVISOR') {
+            addAppToRow(hit, app);
+          } else {
+            const sigRaw = app.assignedSignatoryId && app.assignedSignatoryId in SIGNATORIES
+              ? (app.assignedSignatoryId as SignatoryId)
+              : undefined;
+            const fallbackSup = getOrCreateSupervisorFallback(entry.actorName, entry.actorName, sigRaw);
+            if (fallbackSup) addAppToRow(fallbackSup, app);
+          }
+        }
       }
     }
 
@@ -531,11 +637,11 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     return { accountRecapRows: seedAccounts, touchedAppIdsForCurrentUser: touchedIds };
   }, [
     applications,
+    canMonitorAll,
     currentUser,
     filterCode,
     filterLingk,
     filterRw,
-    isAdmin,
     logActorUidLookup,
     period,
     selectedDate,
@@ -545,23 +651,79 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   ]);
 
   const displayedAccountRecapRows = useMemo(() => {
-    if (!isAdmin) return accountRecapRows;
+    if (!canMonitorAll) return accountRecapRows;
     const q = recapSearch.trim().toLowerCase();
     return accountRecapRows.filter((row) => {
       if (recapRoleFilter !== 'ALL' && row.role !== recapRoleFilter) return false;
+      if (filterJabatan !== 'ALL') {
+        if (filterJabatan === 'LURAH') {
+          if (row.role !== 'MANAGER' && !isLurahManagerAccount(row) && row.signatoryId !== 'LURAH') {
+            return false;
+          }
+        } else if (filterJabatan === 'FO_1' || filterJabatan === 'FO_2') {
+          if (row.role !== 'FRONT_OFFICE' || classifyFoSlot(row.username) !== filterJabatan) {
+            if (row.role !== 'FRONT_OFFICE' || classifyFoSlot(row.displayName) !== filterJabatan) {
+              return false;
+            }
+          }
+        } else {
+          if (row.role !== 'SUPERVISOR') return false;
+          const sigId = resolveSupervisorSignatoryId(row);
+          if (sigId !== filterJabatan) return false;
+        }
+      }
       if (!q) return true;
       return (
         row.username.toLowerCase().includes(q) ||
         row.displayName.toLowerCase().includes(q) ||
         row.scopeLabel.toLowerCase().includes(q) ||
-        ROLE_LABELS[row.role].toLowerCase().includes(q)
+        (ROLE_LABELS[row.role] || row.role).toLowerCase().includes(q)
       );
     });
-  }, [accountRecapRows, isAdmin, recapRoleFilter, recapSearch]);
+  }, [accountRecapRows, canMonitorAll, filterJabatan, recapRoleFilter, recapSearch]);
 
-  const filteredApps = useMemo(() => {
+  const appMatchesJabatan = (app: LetterApplication, jabatan: MonitoredJabatanKey): boolean => {
+    if (jabatan === 'FO_1' || jabatan === 'FO_2') {
+      if (app.source === 'FRONT_OFFICE') {
+        const owner = staffList.find((s) => s.id === app.applicantUid);
+        if (owner && (classifyFoSlot(owner.username) === jabatan || classifyFoSlot(owner.displayName) === jabatan)) {
+          return true;
+        }
+      }
+      for (const entry of app.history || []) {
+        if (entry.actorRole !== 'FRONT_OFFICE') continue;
+        const normName = normalizeActorKey(entry.actorName);
+        const mappedUid =
+          logActorUidLookup.exact.get(`${app.id}|${entry.action}|${entry.timestamp}`) ||
+          logActorUidLookup.byName.get(`${app.id}|${entry.action}|${normName}`);
+        if (mappedUid) {
+          const staff = staffList.find((s) => s.id === mappedUid);
+          if (staff && (classifyFoSlot(staff.username) === jabatan || classifyFoSlot(staff.displayName) === jabatan)) {
+            return true;
+          }
+        }
+        const matchedByName = staffList.find(
+          (s) =>
+            normalizeStaffRole(s.role) === 'FRONT_OFFICE' &&
+            (normalizeActorKey(s.displayName) === normName || normalizeActorKey(s.username) === normName)
+        );
+        if (matchedByName && (classifyFoSlot(matchedByName.username) === jabatan || classifyFoSlot(matchedByName.displayName) === jabatan)) {
+          return true;
+        }
+        if (classifyFoSlot(entry.actorName) === jabatan) return true;
+      }
+      return false;
+    }
+    const appSig = (app.assignedSignatoryId || '').trim();
+    if (appSig === jabatan) return true;
+    const supUname = (app.assignedSupervisorUsername || '').trim().toLowerCase();
+    if (supUname && LEGACY_ARCHIVE_SIGNATORY_MAP[supUname] === jabatan) return true;
+    return false;
+  };
+
+  const basePeriodApps = useMemo(() => {
     return applications.filter((a) => {
-      if (!isAdmin) {
+      if (!canMonitorAll) {
         if (currentUser.role === 'SUPERVISOR' && !matchesSupervisorAssignment(a, currentUser)) return false;
         if (currentUser.role === 'KETUA_RW' && a.rw !== currentUser.rw) return false;
         if (
@@ -577,17 +739,17 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
       }
       if (!isInSelectedPeriod(a.createdAt)) return false;
       if (filterCode !== 'ALL' && a.letterCode !== filterCode) return false;
-      if (isAdmin && filterRw !== 'ALL' && a.rw !== filterRw) return false;
-      if (isAdmin && filterLingk !== 'ALL' && a.lingkungan !== filterLingk) return false;
+      if (canMonitorAll && filterRw !== 'ALL' && a.rw !== filterRw) return false;
+      if (canMonitorAll && filterLingk !== 'ALL' && a.lingkungan !== filterLingk) return false;
       return true;
     });
   }, [
     applications,
+    canMonitorAll,
     currentUser,
     filterCode,
     filterLingk,
     filterRw,
-    isAdmin,
     period,
     selectedDate,
     selectedMonth,
@@ -595,8 +757,79 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     touchedAppIdsForCurrentUser,
   ]);
 
+  const filteredApps = useMemo(() => {
+    if (!canMonitorAll || filterJabatan === 'ALL') return basePeriodApps;
+    return basePeriodApps.filter((a) => appMatchesJabatan(a, filterJabatan));
+  }, [basePeriodApps, canMonitorAll, filterJabatan, logActorUidLookup, staffList]);
+
+  const jabatanSummaryRows = useMemo(() => {
+    if (!canMonitorAll) return [];
+    return MONITORED_JABATAN_LIST.map((item) => {
+      const counts = createEmptyServiceCounts();
+      if (item.category === 'MANAGER') {
+        for (const app of basePeriodApps) {
+          if (app.status.startsWith('REJECTED')) counts.dikembalikan += 1;
+          else if (app.status === 'READY_TO_PRINT' || app.status === 'COMPLETED') counts.selesai += 1;
+          else counts.belumDiproses += 1;
+          counts.total += 1;
+        }
+        const activeMgr =
+          staffList.find((s) => s.active !== false && isLurahManagerAccount(s)) ||
+          (isLurahManagerAccount(currentUser) ? currentUser : undefined);
+        return {
+          ...item,
+          counts,
+          isActive: Boolean(activeMgr),
+          holderText: activeMgr
+            ? `${activeMgr.displayName || activeMgr.username} (${activeMgr.username})`
+            : `Belum ada akun aktif · ${SIGNATORIES.LURAH.name}`,
+        };
+      }
+      const matchingApps = basePeriodApps.filter((a) => appMatchesJabatan(a, item.key));
+      for (const app of matchingApps) {
+        const bucket = classifyStatusForRole(item.category, app.status);
+        counts[bucket] += 1;
+        counts.total += 1;
+      }
+      let holderText = 'Belum ada akun aktif';
+      let isActive = false;
+      if (item.category === 'FRONT_OFFICE') {
+        const foStaff = staffList.find(
+          (s) =>
+            s.active !== false &&
+            normalizeStaffRole(s.role) === 'FRONT_OFFICE' &&
+            (classifyFoSlot(s.username) === item.key || classifyFoSlot(s.displayName) === item.key)
+        );
+        if (foStaff) {
+          holderText = foStaff.displayName || foStaff.username;
+          isActive = true;
+        }
+      } else if (item.signatoryId) {
+        const supStaff = staffList.find(
+          (s) =>
+            s.active !== false &&
+            normalizeStaffRole(s.role) === 'SUPERVISOR' &&
+            !isLurahManagerAccount(s) &&
+            resolveSupervisorSignatoryId(s) === item.signatoryId
+        );
+        if (supStaff) {
+          holderText = supStaff.displayName || supStaff.username;
+          isActive = true;
+        } else {
+          holderText = `Belum ada akun aktif · ${SIGNATORIES[item.signatoryId].name}`;
+        }
+      }
+      return {
+        ...item,
+        counts,
+        isActive,
+        holderText,
+      };
+    });
+  }, [basePeriodApps, canMonitorAll, currentUser, logActorUidLookup, staffList]);
+
   const globalRecapKpis = useMemo(() => {
-    if (!isAdmin) return { total: 0, inProcess: 0, rejected: 0, readyOrDone: 0 };
+    if (!canMonitorAll) return { total: 0, inProcess: 0, rejected: 0, readyOrDone: 0 };
     const total = filteredApps.length;
     const inProcess = filteredApps.filter(
       (a) =>
@@ -610,15 +843,15 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
       (a) => a.status === 'READY_TO_PRINT' || a.status === 'COMPLETED'
     ).length;
     return { total, inProcess, rejected, readyOrDone };
-  }, [filteredApps, isAdmin]);
+  }, [canMonitorAll, filteredApps]);
 
   const visibleLogAktivitas = useMemo(() => {
-    if (isAdmin) return logAktivitas;
+    if (canMonitorAll) return logAktivitas;
     if (currentUser.role === 'FRONT_OFFICE' || currentUser.role === 'SUPERVISOR') {
       return logAktivitas.filter((entry) => entry.actorUid === currentUser.id);
     }
     return [];
-  }, [currentUser.id, currentUser.role, isAdmin, logAktivitas]);
+  }, [canMonitorAll, currentUser.id, currentUser.role, logAktivitas]);
 
   // Analytics datasets
   const byServiceData = useMemo(() => {
@@ -712,16 +945,16 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     const periodLabel = formatPeriodBannerLabel(period, selectedDate, selectedMonth, selectedYear);
     const fileTag = `${period}_${period === 'HARIAN' ? selectedDate : period === 'BULANAN' ? selectedMonth : selectedYear}`;
 
-    if (isAdmin && selectedOfficialAccountKey === '__GLOBAL__') {
+    if (canMonitorAll && selectedOfficialAccountKey === '__GLOBAL__') {
       return {
         identity: {
           fullName: currentUser.displayName || currentUser.username || 'Administrator',
           jabatan: formatOfficialJabatan({
-            role: 'ADMIN',
+            role: currentUser.role,
             username: currentUser.username,
           }),
           username: currentUser.username || 'admin',
-          role: 'ADMIN',
+          role: currentUser.role,
           periodLabel,
           fileTag,
         },
@@ -729,7 +962,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
       };
     }
 
-    const targetRow = isAdmin
+    const targetRow = canMonitorAll
       ? accountRecapRows.find((r) => r.key === selectedOfficialAccountKey)
       : accountRecapRows[0];
 
@@ -762,13 +995,13 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
         periodLabel,
         fileTag,
       },
-      rows: buildOfficialRekapRows(isAdmin ? filteredApps : []),
+      rows: buildOfficialRekapRows(canMonitorAll ? filteredApps : []),
     };
   }, [
     accountRecapRows,
+    canMonitorAll,
     currentUser,
     filteredApps,
-    isAdmin,
     period,
     selectedDate,
     selectedMonth,
@@ -1017,7 +1250,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     }
   };
 
-  if (mode === 'GRAFIK' && isAdmin) {
+  if (mode === 'GRAFIK' && canMonitorAll) {
     return (
       <div className="space-y-6">
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
@@ -1208,6 +1441,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 <option value="KETUA_RW">Ketua RW</option>
                 <option value="FRONT_OFFICE">Front Office</option>
                 <option value="SUPERVISOR">Supervisor</option>
+                <option value="MANAGER">Manager (Lurah / Pimpinan)</option>
                 <option value="ADMIN">Admin</option>
               </select>
 
@@ -1260,17 +1494,28 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
               )}
 
               {newRole === 'SUPERVISOR' && (
-                <select
-                  value={newSignatory}
-                  onChange={(e) => setNewSignatory(e.target.value as SignatoryId)}
-                  className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg sm:col-span-2"
-                >
-                  {SIGNATORY_LIST.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      Pejabat: {s.label} — {s.name}
-                    </option>
-                  ))}
-                </select>
+                <div className="sm:col-span-2 flex flex-col gap-1">
+                  <select
+                    value={newSignatory}
+                    onChange={(e) => setNewSignatory(e.target.value as SignatoryId)}
+                    className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg w-full"
+                  >
+                    {SUPERVISOR_SIGNATORY_LIST.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        Pejabat: {s.label} — {s.name}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-slate-500">
+                    Username bebas. Akun otomatis terhubung ke pejabat penandatangan / verifikator yang dipilih. Lurah didaftarkan sebagai peran Manager.
+                  </p>
+                </div>
+              )}
+
+              {newRole === 'MANAGER' && (
+                <p className="sm:col-span-2 text-[11px] text-slate-600 bg-blue-50/70 border border-blue-200/70 rounded-lg px-3 py-2">
+                  Peran <strong>Manager</strong> (misal username <span className="font-mono">Lurah-mekarsari</span> / <span className="font-mono">manager</span>) khusus untuk monitoring rekap &amp; progres kerja FO 1, FO 2, Seklur, Kasi Pemerintahan, Kasi Ekbang, dan Kasi Kesmas (hanya baca, tanpa hak verifikasi/persetujuan atau hapus berkas).
+                </p>
               )}
 
               <input
@@ -1365,7 +1610,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   <tr key={s.id} className="hover:bg-slate-50">
                     <td className="px-4 py-3 font-mono font-semibold text-slate-900">{s.username}</td>
                     <td className="px-4 py-3 text-slate-800">{s.displayName}</td>
-                    <td className="px-4 py-3 text-slate-700">{ROLE_LABELS[s.role]}</td>
+                    <td className="px-4 py-3 text-slate-700">{ROLE_LABELS[s.role] || s.role}</td>
                     <td className="px-4 py-3 text-slate-600">
                       {s.role === 'KETUA_RT'
                         ? `RT ${s.rt || '-'} / RW ${s.rw || '-'} · ${s.lingkungan || '-'}`
@@ -1373,6 +1618,8 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                         ? `RW ${s.rw || '-'} · ${s.lingkungan || '-'}`
                         : s.role === 'SUPERVISOR' && s.signatoryId
                         ? SIGNATORIES[s.signatoryId].label
+                        : s.role === 'MANAGER'
+                        ? 'Manager (Lurah)'
                         : 'Kelurahan Mekarsari'}
                     </td>
                     <td className="px-4 py-3">
@@ -1944,8 +2191,22 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
             </select>
           </div>
 
-          {isAdmin && (
+          {canMonitorAll && (
             <div className="grid grid-cols-2 sm:flex sm:items-end gap-2 w-full sm:w-auto">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Jabatan</label>
+                <select
+                  value={filterJabatan}
+                  onChange={(e) => setFilterJabatan(e.target.value as 'ALL' | MonitoredJabatanKey)}
+                  className="w-full sm:w-auto px-2.5 sm:px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="ALL">Semua Jabatan</option>
+                  {MONITORED_SUBORDINATE_JABATAN_LIST.map((j) => (
+                    <option key={j.key} value={j.key}>{j.label}</option>
+                  ))}
+                </select>
+              </div>
+
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">Lingkungan</label>
                 <select
@@ -2024,32 +2285,178 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
         </div>
       </div>
 
-      {/* Rekap Global Kelurahan — HANYA tampil untuk ADMIN */}
-      {isAdmin && (
-        <section className="space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-slate-900">Rekap Global Kelurahan</h3>
-            <span className="text-[11px] font-mono text-slate-500">
-              Agregat seluruh permohonan · Periode: {period}
-            </span>
+      {/* Rekap Global Kelurahan — tampil untuk ADMIN & MANAGER */}
+      {canMonitorAll && (
+        <section className="space-y-4">
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900">
+                {isAdmin ? 'Rekap Global Kelurahan' : 'Monitoring Global Kelurahan'}
+              </h3>
+              <span className="text-[11px] font-mono text-slate-500">
+                {filterJabatan === 'ALL'
+                  ? `Agregat seluruh permohonan · Periode: ${period}`
+                  : `Filter Jabatan: ${MONITORED_JABATAN_LIST.find((j) => j.key === filterJabatan)?.label} · Periode: ${period}`}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              {[
+                { label: 'Total Permohonan', value: globalRecapKpis.total, accent: 'text-slate-900' },
+                { label: 'Dalam Proses Verifikasi', value: globalRecapKpis.inProcess, accent: 'text-blue-700' },
+                { label: 'Perlu Perbaikan / Ditolak', value: globalRecapKpis.rejected, accent: 'text-red-700' },
+                { label: 'Siap Cetak / Selesai', value: globalRecapKpis.readyOrDone, accent: 'text-emerald-700' },
+              ].map((stat) => (
+                <div
+                  key={stat.label}
+                  className="bg-white border border-slate-200 rounded-xl px-5 py-4"
+                >
+                  <p className="text-xs text-slate-500 font-medium">{stat.label}</p>
+                  <p className={`text-2xl sm:text-3xl font-bold mt-1 tabular-nums ${stat.accent}`}>
+                    {stat.value}
+                  </p>
+                </div>
+              ))}
+            </div>
           </div>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            {[
-              { label: 'Total Permohonan', value: globalRecapKpis.total, accent: 'text-slate-900' },
-              { label: 'Dalam Proses Verifikasi', value: globalRecapKpis.inProcess, accent: 'text-blue-700' },
-              { label: 'Perlu Perbaikan / Ditolak', value: globalRecapKpis.rejected, accent: 'text-red-700' },
-              { label: 'Siap Cetak / Selesai', value: globalRecapKpis.readyOrDone, accent: 'text-emerald-700' },
-            ].map((stat) => (
-              <div
-                key={stat.label}
-                className="bg-white border border-slate-200 rounded-xl px-5 py-4"
-              >
-                <p className="text-xs text-slate-500 font-medium">{stat.label}</p>
-                <p className={`text-2xl sm:text-3xl font-bold mt-1 tabular-nums ${stat.accent}`}>
-                  {stat.value}
-                </p>
+
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900">
+                Ringkasan Status per Jabatan
+              </h3>
+              {filterJabatan !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => setFilterJabatan('ALL')}
+                  className="text-xs font-semibold text-blue-700 hover:underline"
+                >
+                  Tampilkan Semua Jabatan
+                </button>
+              )}
+            </div>
+            <div className="space-y-3">
+              {/* Front Office 1 & 2 */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {jabatanSummaryRows
+                  .filter((item) => item.category === 'FRONT_OFFICE')
+                  .map((item) => {
+                    const isSelected = filterJabatan === item.key;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() =>
+                          setFilterJabatan((prev) => (prev === item.key ? 'ALL' : item.key))
+                        }
+                        className={`text-left rounded-xl border p-4 transition-colors ${
+                          isSelected
+                            ? 'bg-[#0F2942] border-[#0F2942] text-white'
+                            : 'bg-white border-slate-200 hover:border-slate-300 text-slate-900'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className={`text-sm font-bold truncate ${isSelected ? 'text-white' : 'text-slate-900'}`}>
+                              {item.label}
+                            </p>
+                            <p className={`text-[11px] truncate mt-0.5 ${isSelected ? 'text-slate-200' : 'text-slate-500'}`}>
+                              {item.holderText}
+                            </p>
+                          </div>
+                          <span
+                            className={`text-xl font-bold font-mono tabular-nums shrink-0 ${
+                              isSelected ? 'text-white' : 'text-[#0F2942]'
+                            }`}
+                          >
+                            {item.counts.total}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 mt-3 pt-2.5 border-t border-current/15 text-[11px]">
+                          <div>
+                            <p className={isSelected ? 'text-slate-200' : 'text-slate-500'}>Menunggu</p>
+                            <p className={`font-bold font-mono tabular-nums ${isSelected ? 'text-amber-300' : 'text-amber-700'}`}>
+                              {item.counts.belumDiproses}
+                            </p>
+                          </div>
+                          <div>
+                            <p className={isSelected ? 'text-slate-200' : 'text-slate-500'}>Selesai</p>
+                            <p className={`font-bold font-mono tabular-nums ${isSelected ? 'text-emerald-300' : 'text-emerald-700'}`}>
+                              {item.counts.disetujui + item.counts.selesai}
+                            </p>
+                          </div>
+                          <div>
+                            <p className={isSelected ? 'text-slate-200' : 'text-slate-500'}>Kembali</p>
+                            <p className={`font-bold font-mono tabular-nums ${isSelected ? 'text-red-300' : 'text-red-700'}`}>
+                              {item.counts.dikembalikan}
+                            </p>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
               </div>
-            ))}
+
+              {/* Supervisor Verifikator (Seklur, Kasi Pemerintahan, Kasi Ekbang, Kasi Kesmas) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {jabatanSummaryRows
+                  .filter((item) => item.category === 'SUPERVISOR')
+                  .map((item) => {
+                    const isSelected = filterJabatan === item.key;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() =>
+                          setFilterJabatan((prev) => (prev === item.key ? 'ALL' : item.key))
+                        }
+                        className={`text-left rounded-xl border p-4 transition-colors ${
+                          isSelected
+                            ? 'bg-[#0F2942] border-[#0F2942] text-white'
+                            : 'bg-white border-slate-200 hover:border-slate-300 text-slate-900'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className={`text-sm font-bold truncate ${isSelected ? 'text-white' : 'text-slate-900'}`}>
+                              {item.label}
+                            </p>
+                            <p className={`text-[11px] truncate mt-0.5 ${isSelected ? 'text-slate-200' : 'text-slate-500'}`}>
+                              {item.holderText}
+                            </p>
+                          </div>
+                          <span
+                            className={`text-xl font-bold font-mono tabular-nums shrink-0 ${
+                              isSelected ? 'text-white' : 'text-[#0F2942]'
+                            }`}
+                          >
+                            {item.counts.total}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 mt-3 pt-2.5 border-t border-current/15 text-[11px]">
+                          <div>
+                            <p className={isSelected ? 'text-slate-200' : 'text-slate-500'}>Menunggu</p>
+                            <p className={`font-bold font-mono tabular-nums ${isSelected ? 'text-amber-300' : 'text-amber-700'}`}>
+                              {item.counts.belumDiproses}
+                            </p>
+                          </div>
+                          <div>
+                            <p className={isSelected ? 'text-slate-200' : 'text-slate-500'}>Selesai</p>
+                            <p className={`font-bold font-mono tabular-nums ${isSelected ? 'text-emerald-300' : 'text-emerald-700'}`}>
+                              {item.counts.disetujui + item.counts.selesai}
+                            </p>
+                          </div>
+                          <div>
+                            <p className={isSelected ? 'text-slate-200' : 'text-slate-500'}>Kembali</p>
+                            <p className={`font-bold font-mono tabular-nums ${isSelected ? 'text-red-300' : 'text-red-700'}`}>
+                              {item.counts.dikembalikan}
+                            </p>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
           </div>
         </section>
       )}
@@ -2060,19 +2467,19 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
           <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-900">Rekap Akun per Jenis Layanan</h3>
             <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
-              {isAdmin
-                ? 'Ringkasan jumlah surat per jenis layanan (F.07–F.38) untuk setiap akun Front Office, Supervisor, Ketua RW, dan Ketua RT.'
+              {canMonitorAll
+                ? 'Ringkasan jumlah surat per jenis layanan (F.07–F.38) untuk setiap akun Front Office, Supervisor, Manager, Ketua RW, dan Ketua RT (termasuk arsip akun lama).'
                 : `Menampilkan khusus rekap akun ${currentUser.displayName} (${currentUser.username}) berdasarkan jenis layanan.`}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-            {isAdmin && (
+            {canMonitorAll && (
               <>
                 <select
                   value={recapRoleFilter}
                   onChange={(e) =>
                     setRecapRoleFilter(
-                      e.target.value as 'ALL' | 'FRONT_OFFICE' | 'SUPERVISOR' | 'KETUA_RW' | 'KETUA_RT'
+                      e.target.value as 'ALL' | 'FRONT_OFFICE' | 'SUPERVISOR' | 'MANAGER' | 'KETUA_RW' | 'KETUA_RT'
                     )
                   }
                   className="flex-1 sm:flex-none px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
@@ -2080,6 +2487,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   <option value="ALL">Semua Peran</option>
                   <option value="FRONT_OFFICE">Front Office</option>
                   <option value="SUPERVISOR">Supervisor</option>
+                  <option value="MANAGER">Manager</option>
                   <option value="KETUA_RW">Ketua RW</option>
                   <option value="KETUA_RT">Ketua RT</option>
                 </select>
@@ -2132,7 +2540,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
           </div>
         </div>
         <div className="p-3 sm:p-4 bg-slate-50/70 border-b border-slate-200 space-y-3">
-          {isAdmin && (
+          {canMonitorAll && (
             <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2">
               <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
                 <label className="text-xs font-semibold text-slate-700 whitespace-nowrap">
@@ -2144,7 +2552,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   className="w-full sm:w-auto sm:max-w-xs px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
                 >
                   <option value="__GLOBAL__">
-                    Global Kelurahan ({currentUser.displayName} — Administrator)
+                    Global Kelurahan ({currentUser.displayName} — {formatOfficialJabatan(currentUser)})
                   </option>
                   {accountRecapRows.map((row) => (
                     <option key={row.key} value={row.key}>
@@ -2210,7 +2618,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                         </td>
                         <td className="px-4 py-3 align-top">
                           <div className="font-medium text-slate-800 whitespace-nowrap">
-                            {ROLE_LABELS[row.role]}
+                            {ROLE_LABELS[row.role] || row.role}
                           </div>
                           <div className="text-[11px] text-slate-500 whitespace-nowrap">
                             {row.scopeLabel}
@@ -2249,7 +2657,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                         </td>
                         <td className="px-4 py-3 align-top text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
-                            {isAdmin && (
+                            {canMonitorAll && (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -2394,7 +2802,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-3 border-b border-slate-200 text-xs text-slate-600 flex justify-between">
           <span>
-            {isAdmin ? 'Daftar Permohonan · ' : 'Berkas dalam Cakupan Akun Saya · '}
+            {canMonitorAll ? 'Daftar Permohonan · ' : 'Berkas dalam Cakupan Akun Saya · '}
             Menampilkan <strong className="text-slate-900 tabular-nums">{filteredApps.length}</strong> berkas
           </span>
           <span className="font-mono text-slate-500">Periode: {period}</span>
@@ -2457,14 +2865,14 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
         </div>
       </div>
 
-      {/* Activity Log Table: ADMIN sees global logs; FO & SPV see ONLY their own logs; RT/RW hidden */}
-      {(isAdmin || currentUser.role === 'FRONT_OFFICE' || currentUser.role === 'SUPERVISOR') && (
+      {/* Activity Log Table: ADMIN & MANAGER see global logs; FO & SPV see ONLY their own logs; RT/RW hidden */}
+      {(canMonitorAll || currentUser.role === 'FRONT_OFFICE' || currentUser.role === 'SUPERVISOR') && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <History className="w-4 h-4 text-slate-600" />
               <h3 className="text-sm font-bold text-slate-900">
-                {isAdmin ? (
+                {canMonitorAll ? (
                   <>
                     Log Aktivitas Terbaru (<span className="font-mono text-xs">log_aktivitas</span>)
                   </>
@@ -2510,7 +2918,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                       </td>
                       <td className="px-4 py-2.5 text-slate-800 whitespace-nowrap">
                         <span className="font-semibold">{entry.actorName}</span>{' '}
-                        <span className="text-slate-500">({ROLE_LABELS[entry.actorRole]})</span>
+                        <span className="text-slate-500">({ROLE_LABELS[entry.actorRole] || String(entry.actorRole || 'Petugas')})</span>
                       </td>
                       <td className="px-4 py-2.5 font-mono text-slate-700 whitespace-nowrap">
                         {entry.action}

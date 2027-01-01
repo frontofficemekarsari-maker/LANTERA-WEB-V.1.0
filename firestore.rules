@@ -66,6 +66,10 @@ service cloud.firestore {
       return petugasRole() == 'SUPERVISOR';
     }
 
+    function isManager() {
+      return petugasRole() == 'MANAGER';
+    }
+
     function isKetuaRt() {
       return petugasRole() in ['RT', 'KETUA_RT'];
     }
@@ -128,11 +132,11 @@ service cloud.firestore {
     }
 
     function isValidStaffRole(role) {
-      return role in ['ADMIN', 'FRONT_OFFICE', 'SUPERVISOR', 'RT', 'RW', 'KETUA_RT', 'KETUA_RW'];
+      return role in ['ADMIN', 'MANAGER', 'FRONT_OFFICE', 'SUPERVISOR', 'RT', 'RW', 'KETUA_RT', 'KETUA_RW'];
     }
 
     function isValidAnyRole(role) {
-      return role in ['WARGA', 'ADMIN', 'FRONT_OFFICE', 'SUPERVISOR', 'RT', 'RW', 'KETUA_RT', 'KETUA_RW'];
+      return role in ['WARGA', 'ADMIN', 'MANAGER', 'FRONT_OFFICE', 'SUPERVISOR', 'RT', 'RW', 'KETUA_RT', 'KETUA_RW'];
     }
 
     function isValidStatus(status) {
@@ -355,15 +359,17 @@ service cloud.firestore {
 
     // 6. Petugas Registry (Permanent — NEVER wiped on trial reset!)
     match /petugas/{petugasUid} {
-      allow get: if isSignedIn() && isValidId(petugasUid) && (request.auth.uid == petugasUid || isEmailAdmin() || isAdmin());
-      allow list: if isSignedIn() && (isEmailAdmin() || isAdmin());
+      allow get: if isSignedIn() && isValidId(petugasUid) && (request.auth.uid == petugasUid || isEmailAdmin() || isAdmin() || isManager());
+      allow list: if isSignedIn() && (isEmailAdmin() || isAdmin() || isManager());
       allow create: if (isEmailAdmin() || isAdmin()) && isValidId(petugasUid) &&
         isValidPetugas(incoming()) &&
+        !(incoming().role == 'SUPERVISOR' && incoming().get('signatoryId', '') == 'LURAH') &&
         incoming().id == petugasUid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if (isEmailAdmin() || isAdmin()) && isValidId(petugasUid) &&
         isValidPetugas(incoming()) &&
+        !(incoming().role == 'SUPERVISOR' && incoming().get('signatoryId', '') == 'LURAH') &&
         incoming().id == existing().id &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
@@ -381,10 +387,12 @@ service cloud.firestore {
       allow list: if isSignedIn() && (isEmailAdmin() || isAdmin() || isActivePetugas()) && resource.data.active == true;
       allow create: if (isEmailAdmin() || isAdmin()) && isValidId(supervisorUid) &&
         isValidSupervisorItem(incoming()) &&
+        incoming().get('signatoryId', '') != 'LURAH' &&
         incoming().uid == supervisorUid &&
         incoming().updatedAt == request.time;
       allow update: if (isEmailAdmin() || isAdmin()) && isValidId(supervisorUid) &&
         isValidSupervisorItem(incoming()) &&
+        incoming().get('signatoryId', '') != 'LURAH' &&
         incoming().uid == existing().uid &&
         incoming().updatedAt == request.time;
       allow delete: if (isEmailAdmin() || isAdmin()) && isValidId(supervisorUid);
@@ -409,7 +417,7 @@ service cloud.firestore {
 
     function canReadAsPetugas(p, docData) {
       return p.get('active', false) == true && (
-        p.get('role', '') in ['ADMIN', 'SUPERVISOR', 'FRONT_OFFICE'] ||
+        p.get('role', '') in ['ADMIN', 'MANAGER', 'SUPERVISOR', 'FRONT_OFFICE'] ||
         (p.get('role', '') in ['RT', 'KETUA_RT'] &&
           p.get('rt', '') != '' &&
           p.get('rw', '') != '' &&
@@ -488,12 +496,13 @@ service cloud.firestore {
               'formData', 'familyMembers', 'attachments', 'history', 'updatedAtIso', 'updatedAt'
             ]))
         )) ||
-        // Tier 5: Supervisor approves or rejects assigned applications (supports signatoryId & assignedSupervisorUsername)
+        // Tier 5: Supervisor approves or rejects strictly assigned unit (no empty signatoryId bypass, excludes LURAH)
         (p.get('role', '') == 'SUPERVISOR' &&
+          p.get('signatoryId', '') != '' &&
+          p.get('signatoryId', '') != 'LURAH' &&
           existingData.get('status', '') == 'SUBMITTED_TO_SUPERVISOR' &&
+          existingData.get('assignedSignatoryId', '') != 'LURAH' &&
           (
-            p.get('signatoryId', '') == '' ||
-            existingData.get('assignedSignatoryId', '') == '' ||
             existingData.get('assignedSignatoryId', '') == p.get('signatoryId', '') ||
             (existingData.get('assignedSupervisorUsername', '') != '' &&
               existingData.get('assignedSupervisorUsername', '') == p.get('username', ''))
@@ -751,7 +760,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         isEmailAdmin() ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        isPetugasWithRoles(['ADMIN', 'FRONT_OFFICE', 'SUPERVISOR'])
+        isPetugasWithRoles(['ADMIN', 'MANAGER', 'FRONT_OFFICE', 'SUPERVISOR'])
       );
       allow create: if isSignedIn() &&
         isValidId(rekapId) &&
@@ -761,7 +770,7 @@ service cloud.firestore {
         (
           isEmailAdmin() ||
           exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-          isActivePetugas() ||
+          isPetugasWithRoles(['ADMIN', 'FRONT_OFFICE', 'SUPERVISOR', 'RT', 'RW', 'KETUA_RT', 'KETUA_RW']) ||
           (isVerified() && incoming().total in [0, 1] && incoming().get('completed', 0) == 0)
         );
       allow update: if isSignedIn() &&
@@ -775,7 +784,7 @@ service cloud.firestore {
         (
           isEmailAdmin() ||
           exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-          isActivePetugas() ||
+          isPetugasWithRoles(['ADMIN', 'FRONT_OFFICE', 'SUPERVISOR', 'RT', 'RW', 'KETUA_RT', 'KETUA_RW']) ||
           (isVerified() &&
             incoming().get('completed', 0) == existing().get('completed', 0) &&
             (incoming().total == existing().total + 1 || incoming().total == existing().total))
@@ -788,14 +797,14 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(logId) && (
         isEmailAdmin() ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        isPetugasWithRoles(['ADMIN', 'SUPERVISOR', 'FRONT_OFFICE']) ||
+        isPetugasWithRoles(['ADMIN', 'MANAGER', 'SUPERVISOR', 'FRONT_OFFICE']) ||
         (isActivePetugas() && existing().actorUid == request.auth.uid) ||
         (isVerified() && existing().actorUid == request.auth.uid)
       );
       allow list: if isSignedIn() && (
         isEmailAdmin() ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        isPetugasWithRoles(['ADMIN', 'SUPERVISOR', 'FRONT_OFFICE'])
+        isPetugasWithRoles(['ADMIN', 'MANAGER', 'SUPERVISOR', 'FRONT_OFFICE'])
       );
       allow create: if isSignedIn() &&
         isValidId(logId) &&
@@ -806,7 +815,7 @@ service cloud.firestore {
         (
           isEmailAdmin() ||
           exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-          isActivePetugas() ||
+          isPetugasWithRoles(['ADMIN', 'FRONT_OFFICE', 'SUPERVISOR', 'RT', 'RW', 'KETUA_RT', 'KETUA_RW']) ||
           isVerified()
         );
       allow update: if false;

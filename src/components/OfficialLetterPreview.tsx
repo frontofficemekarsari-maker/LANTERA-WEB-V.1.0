@@ -8,6 +8,7 @@ import {
   getF09AlmarhumAlamatLines,
   getF09PelaporAlamatLines,
   getF11AsalAlamatLines,
+  getF20StatusFromGender,
   getFullAddress,
   getLetterNumber,
   KELURAHAN_INFO,
@@ -107,6 +108,9 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
     application.f13SubType
   );
   const f = application.formData || {};
+  const f20Status =
+    getF20StatusFromGender(f.jenisKelamin) ||
+    (f.statusJandaDuda ? String(f.statusJandaDuda).trim().toUpperCase() : '');
   const fullAddr = getFullAddress(f.alamatDetail, application.lingkungan, application.rt, application.rw, false);
   const addrLines = getAddressDisplayLines(
     f.alamatDetail,
@@ -182,13 +186,13 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
                     </tbody>
                   </table>
 
-                  <div className="mb-[1.8mm]">Telah meninggal dunia pada :</div>
+                  <div className="mb-[1.8mm]">Telah <strong>meninggal dunia</strong> pada :</div>
                   <table className="w-full text-[12pt] leading-[1.15] border-collapse mb-[2.4mm]">
                     <tbody>
                       <tr><td className="w-[26.5mm] align-top">Hari/Tanggal</td><td className="w-[3mm] align-top">:</td><td>{f.hariTanggalWafat || '-'}</td></tr>
                       <tr><td className="align-top">Waktu</td><td className="align-top">:</td><td>Pukul {f.waktuWafat || '-'} WIB</td></tr>
-                      <tr><td className="align-top">Di</td><td className="align-top">:</td><td>{f09TempatWafat}</td></tr>
-                      <tr><td className="align-top">Dikarenakan</td><td className="align-top">:</td><td>{f.penyebabWafat || '-'}</td></tr>
+                      <tr><td className="align-top">Di</td><td className="align-top">:</td><td><strong>{f09TempatWafat}</strong></td></tr>
+                      <tr><td className="align-top">Dikarenakan</td><td className="align-top">:</td><td><strong>{f.penyebabWafat || '-'}</strong></td></tr>
                       <tr><td className="align-top">Dimakamkan</td><td className="align-top">:</td><td>{f09Dimakamkan}</td></tr>
                     </tbody>
                   </table>
@@ -296,10 +300,10 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
         </div>
 
         <p className="mb-3 text-[11pt] leading-[1.32] text-justify indent-8">
-          Dengan hormat, dengan ini kami sampaikan permohonan usulan kepesertaan Penerima Bantuan
-          Iuran Jaminan Kesehatan Nasional (PBI JKN) bagi warga masyarakat Kelurahan Mekarsari
-          Kecamatan Banjar Kota Banjar yang saat ini belum memiliki Kartu Jaminan Kesehatan,
-          sebagai berikut :
+          Dengan hormat, dengan ini kami sampaikan permohonan usulan kepesertaan{' '}
+          <strong>Penerima Bantuan Iuran Jaminan Kesehatan Nasional (PBI JKN)</strong> bagi warga
+          masyarakat Kelurahan Mekarsari Kecamatan Banjar Kota Banjar yang saat ini belum memiliki
+          Kartu Jaminan Kesehatan, sebagai berikut :
         </p>
 
         <table className="w-full table-fixed border-collapse border border-black mb-3 text-[9.5pt] leading-[1.25]">
@@ -343,7 +347,7 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
                       </>
                     )}
                   </td>
-                  <td className="border border-black px-2 py-1.5 text-center align-top break-words">
+                  <td className="border border-black px-2 py-1.5 text-center align-top break-words font-bold">
                     {m.ket || 'Baru'}
                   </td>
                 </tr>
@@ -447,8 +451,11 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
               </tbody>
             </table>
             <p className="mb-4 text-justify indent-[12mm]">
-              Bahwa orang tersebut menurut keterangan dari Ketua RT/RW setempat, benar saat ini
-              tinggal/berdomisili di {fullAddr} {KELURAHAN_INFO.wilayahSuffix}.
+              Bahwa orang tersebut menurut keterangan dari Ketua RT/RW setempat, benar saat ini{' '}
+              <strong>
+                tinggal/berdomisili di {fullAddr} {KELURAHAN_INFO.wilayahSuffix}
+              </strong>
+              .
             </p>
             <p className="mb-2 indent-[12mm]">
               Surat keterangan ini akan dipergunakan untuk keperluan :
@@ -506,8 +513,11 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
           </table>
           <p className="mb-4 text-justify">
             Benar bahwa <strong>{f.namaEntitas || '-'}</strong> tersebut di atas menurut
-            sepengetahuan kami serta berdasarkan keterangan dari Ketua RT/RW setempat, benar
-            beralamat/berdomisili di {fullAddr} {KELURAHAN_INFO.wilayahSuffix}.
+            sepengetahuan kami serta berdasarkan keterangan dari Ketua RT/RW setempat, benar{' '}
+            <strong>
+              beralamat/berdomisili di {fullAddr} {KELURAHAN_INFO.wilayahSuffix}
+            </strong>
+            .
           </p>
           <p className="mb-2">Surat keterangan ini akan dipergunakan untuk keperluan :</p>
           <div className="text-center font-bold my-3">
@@ -588,9 +598,9 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
           <p className="mb-4 text-justify">
             Orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari Kecamatan Banjar Kota
             Banjar, menurut keterangan dari yang bersangkutan dan berdasarkan keterangan dari RT/RW
-            setempat, saat ini mempunyai penghasilan sebesar{' '}
+            setempat, saat ini mempunyai{' '}
             <strong>
-              Rp. {formatRupiah(f.penghasilanNominal)},- (
+              penghasilan sebesar Rp. {formatRupiah(f.penghasilanNominal)},- (
               {f.penghasilanTerbilang?.trim() ||
                 numberToIndonesianWords(
                   Number(String(f.penghasilanNominal || '0').replace(/[^\d]/g, ''))
@@ -636,7 +646,13 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
                   {f.jenisKelamin && <DataRow label="Jenis Kelamin" value={f.jenisKelamin} />}
                   <DataRow label="Pekerjaan" value={f.pekerjaan} />
                   {f.agama && <DataRow label="Agama" value={f.agama} />}
-                  <DataRow label="Status" value={f.statusJandaDuda} />
+                  {f.statusPerkawinan && (
+                    <DataRow label="Status Perkawinan" value={f.statusPerkawinan} />
+                  )}
+                  <DataRow
+                    label="Status Keterangan"
+                    value={<strong>{f20Status || '-'}</strong>}
+                  />
                 </>
               ) : application.letterCode === 'F.24' ? (
                 <>
@@ -659,8 +675,8 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
               )}
               {application.letterCode === 'F.28' && (
                 <>
-                  <DataRow label="Nama Usaha" value={f.namaUsaha} />
-                  <DataRow label="Bidang Usaha" value={f.bidangUsaha} />
+                  <DataRow label="Nama Usaha" value={<strong>{f.namaUsaha || '-'}</strong>} />
+                  <DataRow label="Bidang Usaha" value={<strong>{f.bidangUsaha || '-'}</strong>} />
                   <DataRow
                     label="Alamat Usaha"
                     value={
@@ -681,21 +697,51 @@ export const OfficialLetterPreview: React.FC<OfficialLetterPreviewProps> = ({ ap
           </table>
 
           <p className="mb-4 text-justify indent-8">
-            {application.letterCode === 'F.19' &&
-              'Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut pernyataan yang bersangkutan serta berdasarkan keterangan Ketua RT/RW setempat benar berstatus Belum Menikah.'}
-            {application.letterCode === 'F.20' &&
-              `Benar yang bersangkutan adalah penduduk/warga sesuai alamat di atas, serta berdasarkan keterangan dari Ketua RT/RW setempat dan keterangan dari yang bersangkutan, orang tersebut berstatus ${f.statusJandaDuda || 'Janda/Duda'}.`}
-            {application.letterCode === 'F.24' &&
-              `Benar yang bersangkutan adalah penduduk/warga sesuai alamat di atas, serta berdasarkan keterangan dari Ketua RT/RW setempat dan keterangan dari yang bersangkutan mempunyai usaha di bidang : "${f.bidangUsaha || '-'}".`}
-            {application.letterCode === 'F.27' &&
-              'Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut pernyataan yang bersangkutan serta berdasarkan keterangan Ketua RT/RW setempat saat ini Belum Memiliki Rumah.'}
-            {application.letterCode === 'F.28' &&
-              `Benar bahwa usaha "${f.namaUsaha || '-'}" milik yang bersangkutan tersebut di atas berdasarkan keterangan Ketua RT/RW setempat berdomisili di ${f.alamatUsaha || fullAddr} ${KELURAHAN_INFO.wilayahSuffix}.`}
+            {application.letterCode === 'F.19' && (
+              <>
+                Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut
+                pernyataan yang bersangkutan serta berdasarkan keterangan Ketua RT/RW setempat benar
+                berstatus <strong>BELUM MENIKAH</strong>.
+              </>
+            )}
+            {application.letterCode === 'F.20' && (
+              <>
+                Benar yang bersangkutan adalah penduduk/warga sesuai alamat di atas, serta
+                berdasarkan keterangan dari Ketua RT/RW setempat dan keterangan dari yang
+                bersangkutan, orang tersebut berstatus{' '}
+                <strong>{f20Status || 'JANDA / DUDA'}</strong>.
+              </>
+            )}
+            {application.letterCode === 'F.24' && (
+              <>
+                Benar yang bersangkutan adalah penduduk/warga sesuai alamat di atas, serta
+                berdasarkan keterangan dari Ketua RT/RW setempat dan keterangan dari yang
+                bersangkutan mempunyai{' '}
+                <strong>usaha di bidang : &ldquo;{f.bidangUsaha || '-'}&rdquo;</strong>.
+              </>
+            )}
+            {application.letterCode === 'F.27' && (
+              <>
+                Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut
+                pernyataan yang bersangkutan serta berdasarkan keterangan Ketua RT/RW setempat saat
+                ini <strong>BELUM MEMILIKI RUMAH</strong>.
+              </>
+            )}
+            {application.letterCode === 'F.28' && (
+              <>
+                Benar bahwa usaha <strong>&ldquo;{f.namaUsaha || '-'}&rdquo;</strong> milik yang
+                bersangkutan tersebut di atas berdasarkan keterangan Ketua RT/RW setempat{' '}
+                <strong>
+                  berdomisili di {f.alamatUsaha || fullAddr} {KELURAHAN_INFO.wilayahSuffix}
+                </strong>
+                .
+              </>
+            )}
             {application.letterCode === 'F.38' && (
               <>
                 Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut
                 pernyataan dari yang bersangkutan serta berdasarkan keterangan dari Ketua RT/RW
-                setempat benar orang tersebut di atas <strong>Belum Bekerja</strong>.
+                setempat benar orang tersebut di atas <strong>BELUM BEKERJA</strong>.
               </>
             )}
           </p>

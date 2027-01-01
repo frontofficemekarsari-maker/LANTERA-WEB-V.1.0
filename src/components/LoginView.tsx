@@ -136,7 +136,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               Masuk ke LANTERA
             </h2>
             <p className="mt-1.5 text-sm text-slate-600">
-              Warga masuk menggunakan Google. Perangkat RT/RW dan petugas masuk dengan username &amp; password (Firebase Auth &amp; koleksi petugas).
+              Warga masuk menggunakan Google. Perangkat RT/RW dan petugas masuk dengan username &amp; password.
             </p>
           </div>
 

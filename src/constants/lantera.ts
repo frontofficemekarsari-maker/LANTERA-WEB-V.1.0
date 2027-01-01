@@ -55,6 +55,46 @@ export const STATUS_PERKAWINAN_OPTIONS = [
   'Cerai Mati',
 ];
 
+export const F20_STATUS_PERKAWINAN_OPTIONS = ['Cerai Hidup', 'Cerai Mati'];
+
+export const F09_HUBUNGAN_PELAPOR_OPTIONS = [
+  'Suami',
+  'Istri',
+  'Anak Kandung',
+  'Saudara Kandung',
+  'Kerabat Lain',
+  'Lainnya',
+];
+
+export const F09_PENYEBAB_WAFAT_OPTIONS = [
+  'Sakit',
+  'Usia Lanjut',
+  'Kecelakaan',
+  'Lainnya',
+];
+
+export const F09_TEMPAT_WAFAT_OPTIONS = ['Rumah', 'Rumah Sakit', 'Lainnya'];
+
+export function getF20StatusFromGender(jk?: string): 'DUDA' | 'JANDA' | '' {
+  const norm = String(jk || '').trim().toLowerCase();
+  if (norm === 'laki-laki') return 'DUDA';
+  if (norm === 'perempuan') return 'JANDA';
+  return '';
+}
+
+export function isFrontOffice1Or2(
+  user?: { role?: string; username?: string; displayName?: string; email?: string } | null
+): boolean {
+  if (!user || String(user.role || '') !== 'FRONT_OFFICE') return false;
+  const username = (user.username || '').trim().toLowerCase();
+  const displayName = (user.displayName || '').trim().toLowerCase();
+  const emailPrefix = (user.email || '').trim().toLowerCase().split('@')[0] || '';
+  const idPattern = /(?:^|[^a-z0-9])(?:front\.?\s*office|fo)[_\s-]*0*[12]$/;
+  if (idPattern.test(username) || idPattern.test(emailPrefix)) return true;
+  if (/^front\s*office\s*0*[12](?:\b|$)/.test(displayName)) return true;
+  return false;
+}
+
 export const SIGNATORIES: Record<SignatoryId, Signatory> = {
   LURAH: {
     id: 'LURAH',
@@ -104,7 +144,27 @@ export const SIGNATORIES: Record<SignatoryId, Signatory> = {
 
 export const SIGNATORY_LIST: Signatory[] = Object.values(SIGNATORIES);
 
-export const SUPERVISOR_USERNAME_SIGNATORY_MAP: Record<string, SignatoryId> = {
+export function formatSignatoryDropdownLabel(s: Signatory): string {
+  if (s.id === 'LURAH') {
+    return 'Lurah - ASEP INTAN YULIANA, S.STP., M.AP';
+  }
+  return `${s.label} — ${s.name}`;
+}
+
+// Active Supervisor signatory options (excludes LURAH, who is strictly Manager / read-only monitoring)
+export const SUPERVISOR_SIGNATORY_LIST: Signatory[] = SIGNATORY_LIST.filter(
+  (s) => s.id !== 'LURAH'
+);
+
+export function normalizeSupervisorSignatoryId(id?: SignatoryId | string): SignatoryId {
+  if (id && id !== 'LURAH' && id in SIGNATORIES) {
+    return id as SignatoryId;
+  }
+  return 'SEKLUR';
+}
+
+// Legacy fallback map for reading old archived records only (never used for active Supervisor verification)
+export const LEGACY_ARCHIVE_SIGNATORY_MAP: Record<string, SignatoryId> = {
   spv01: 'LURAH',
   spv02: 'SEKLUR',
   spv03: 'KASI_PEMERINTAHAN',
@@ -112,12 +172,43 @@ export const SUPERVISOR_USERNAME_SIGNATORY_MAP: Record<string, SignatoryId> = {
   spv05: 'KASI_KESMAS',
 };
 
+// Active Supervisor legacy username fallback (excludes spv01/LURAH because Lurah is Manager, not Supervisor)
+export const SUPERVISOR_USERNAME_SIGNATORY_MAP: Record<string, SignatoryId> = {
+  spv02: 'SEKLUR',
+  spv03: 'KASI_PEMERINTAHAN',
+  spv04: 'KASI_EKBANG',
+  spv05: 'KASI_KESMAS',
+};
+
+export function isLurahManagerAccount(account: {
+  role?: string;
+  username?: string;
+  displayName?: string;
+}): boolean {
+  const role = (account.role || '').trim().toUpperCase();
+  const uname = (account.username || '').trim().toLowerCase();
+  if (role === 'MANAGER') return true;
+  if (
+    uname === 'lurah-mekarsari' ||
+    uname === 'lurah_mekarsari' ||
+    uname === 'lurah.mekarsari' ||
+    (uname.includes('lurah') && uname.includes('mekarsari'))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function resolveSupervisorSignatoryId(user: {
   signatoryId?: SignatoryId;
   username?: string;
   email?: string;
+  role?: string;
 }): SignatoryId | undefined {
-  if (user.signatoryId && user.signatoryId in SIGNATORIES) {
+  if (user.role === 'MANAGER' || isLurahManagerAccount(user)) {
+    return undefined;
+  }
+  if (user.signatoryId && user.signatoryId !== 'LURAH' && user.signatoryId in SIGNATORIES) {
     return user.signatoryId;
   }
   const uname = (user.username || '').trim().toLowerCase();
@@ -141,22 +232,114 @@ export function matchesSupervisorAssignment(
     signatoryId?: SignatoryId;
     username?: string;
     email?: string;
+    role?: string;
   }
 ): boolean {
+  if (user.role === 'MANAGER' || isLurahManagerAccount(user)) {
+    return false;
+  }
+  const supSignatory = resolveSupervisorSignatoryId(user);
+  if (!supSignatory || supSignatory === 'LURAH') {
+    return false;
+  }
   const supUsername = (user.username || '').trim().toLowerCase();
   const appUsername = (app.assignedSupervisorUsername || '').trim().toLowerCase();
   if (appUsername) {
-    return Boolean(supUsername) && appUsername === supUsername;
+    if (supUsername && appUsername === supUsername) return true;
+    // If legacy username (e.g. deleted spv02..spv05) doesn't match, still allow matching by signatoryId below
+    if (!(appUsername in SUPERVISOR_USERNAME_SIGNATORY_MAP)) {
+      return false;
+    }
   }
   if (app.hasAssignedSignatory === false) {
     return false;
   }
   const appSignatory = (app.assignedSignatoryId || '').trim();
-  const supSignatory = resolveSupervisorSignatoryId(user);
-  if (!appSignatory || !supSignatory) {
+  if (!appSignatory || appSignatory === 'LURAH') {
     return false;
   }
   return appSignatory === supSignatory;
+}
+
+export function canMonitorAllRekap(role?: UserRole | string): boolean {
+  return role === 'ADMIN' || role === 'MANAGER';
+}
+
+export type MonitoredJabatanKey =
+  | 'FO_1'
+  | 'FO_2'
+  | 'LURAH'
+  | 'SEKLUR'
+  | 'KASI_PEMERINTAHAN'
+  | 'KASI_EKBANG'
+  | 'KASI_KESMAS';
+
+export const MONITORED_JABATAN_LIST: {
+  key: MonitoredJabatanKey;
+  label: string;
+  shortLabel: string;
+  category: 'MANAGER' | 'FRONT_OFFICE' | 'SUPERVISOR';
+  signatoryId?: SignatoryId;
+}[] = [
+  { key: 'LURAH', label: 'Lurah', shortLabel: 'Lurah', category: 'MANAGER', signatoryId: 'LURAH' },
+  { key: 'FO_1', label: 'Front Office 1', shortLabel: 'FO 1', category: 'FRONT_OFFICE' },
+  { key: 'FO_2', label: 'Front Office 2', shortLabel: 'FO 2', category: 'FRONT_OFFICE' },
+  { key: 'SEKLUR', label: 'Seklur', shortLabel: 'Seklur', category: 'SUPERVISOR', signatoryId: 'SEKLUR' },
+  {
+    key: 'KASI_PEMERINTAHAN',
+    label: 'Kasi Pemerintahan',
+    shortLabel: 'Kasi Pem',
+    category: 'SUPERVISOR',
+    signatoryId: 'KASI_PEMERINTAHAN',
+  },
+  {
+    key: 'KASI_EKBANG',
+    label: 'Kasi Ekbang',
+    shortLabel: 'Kasi Ekbang',
+    category: 'SUPERVISOR',
+    signatoryId: 'KASI_EKBANG',
+  },
+  {
+    key: 'KASI_KESMAS',
+    label: 'Kasi Kesmas',
+    shortLabel: 'Kasi Kesmas',
+    category: 'SUPERVISOR',
+    signatoryId: 'KASI_KESMAS',
+  },
+];
+
+// Subordinate positions monitored by Admin & Manager (1:1 with summary cards & Jabatan filter)
+export const MONITORED_SUBORDINATE_JABATAN_LIST = MONITORED_JABATAN_LIST.filter(
+  (item) => item.category !== 'MANAGER'
+);
+
+export const VALID_SIGNATORY_IDS = new Set<SignatoryId>(
+  Object.keys(SIGNATORIES) as SignatoryId[]
+);
+
+export function isValidSignatoryId(id?: unknown): id is SignatoryId {
+  return typeof id === 'string' && VALID_SIGNATORY_IDS.has(id as SignatoryId);
+}
+
+export function normalizeUserRole(raw?: unknown): UserRole {
+  const value = String(raw || '').trim().toUpperCase();
+  if (value === 'RT' || value === 'KETUA_RT') return 'KETUA_RT';
+  if (value === 'RW' || value === 'KETUA_RW') return 'KETUA_RW';
+  if (
+    value === 'FRONT_OFFICE' ||
+    value === 'SUPERVISOR' ||
+    value === 'MANAGER' ||
+    value === 'ADMIN' ||
+    value === 'WARGA'
+  ) {
+    return value;
+  }
+  return 'WARGA';
+}
+
+export function normalizeStaffRole(raw?: unknown): Exclude<UserRole, 'WARGA'> {
+  const normalized = normalizeUserRole(raw);
+  return normalized === 'WARGA' ? 'KETUA_RT' : normalized;
 }
 
 export const ROLE_LABELS: Record<UserRole, string> = {
@@ -165,6 +348,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   KETUA_RW: 'Ketua RW',
   FRONT_OFFICE: 'Front Office',
   SUPERVISOR: 'Supervisor',
+  MANAGER: 'Manager',
   ADMIN: 'Admin',
 };
 
@@ -326,7 +510,6 @@ export const LETTER_DEFINITIONS: LetterDefinition[] = [
     isLandscapeThreeCol: true,
     fields: [
       { key: 'jenazahNama', label: 'Nama Lengkap Almarhum/Almarhumah', type: 'text', required: true, section: 'JENAZAH' },
-      { key: 'jenazahNik', label: 'NIK Almarhum/Almarhumah', type: 'text', required: true, section: 'JENAZAH', placeholder: '16 digit NIK' },
       { key: 'jenazahTtl', label: 'Tempat / Tgl. Lahir Almarhum/Almarhumah', type: 'text', required: true, section: 'JENAZAH', placeholder: 'Banjar, 10 Mei 1955' },
       { key: 'jenazahJk', label: 'Jenis Kelamin', type: 'select', required: true, section: 'JENAZAH', options: JENIS_KELAMIN_OPTIONS },
       { key: 'jenazahAgama', label: 'Agama', type: 'select', required: true, section: 'JENAZAH', options: AGAMA_OPTIONS, defaultValue: 'Islam' },
@@ -334,15 +517,15 @@ export const LETTER_DEFINITIONS: LetterDefinition[] = [
       { key: 'jenazahAlamat', label: 'Alamat Lengkap Almarhum/Almarhumah', type: 'text', required: false, section: 'JENAZAH' },
       { key: 'hariTanggalWafat', label: 'Hari / Tanggal Meninggal', type: 'text', required: true, section: 'KEMATIAN', placeholder: 'Senin, 12 Desember 2026' },
       { key: 'waktuWafat', label: 'Waktu Meninggal (WIB)', type: 'text', required: true, section: 'KEMATIAN', placeholder: '06.30' },
-      { key: 'tempatWafat', label: 'Meninggal Di', type: 'text', required: true, section: 'KEMATIAN', placeholder: 'RSUD Kota Banjar / Rumah' },
-      { key: 'penyebabWafat', label: 'Dikarenakan', type: 'text', required: true, section: 'KEMATIAN', placeholder: 'Sakit / Usia Lanjut' },
+      { key: 'tempatWafat', label: 'Meninggal Di', type: 'select', required: true, section: 'KEMATIAN', options: F09_TEMPAT_WAFAT_OPTIONS },
+      { key: 'penyebabWafat', label: 'Dikarenakan', type: 'select', required: true, section: 'KEMATIAN', options: F09_PENYEBAB_WAFAT_OPTIONS },
       { key: 'dimakamkanDi', label: 'Dimakamkan Di', type: 'text', required: true, section: 'KEMATIAN', placeholder: 'TPU Lingkungan Sukarame' },
       { key: 'pelaporNama', label: 'Nama Pelapor', type: 'text', required: true, section: 'PELAPOR' },
       { key: 'pelaporNik', label: 'NIK Pelapor', type: 'text', required: true, section: 'PELAPOR' },
       { key: 'pelaporTtl', label: 'Tempat / Tgl. Lahir Pelapor', type: 'text', required: true, section: 'PELAPOR' },
       { key: 'pelaporPekerjaan', label: 'Pekerjaan Pelapor', type: 'text', required: true, section: 'PELAPOR' },
       { key: 'pelaporAlamat', label: 'Alamat Pelapor', type: 'text', required: true, section: 'PELAPOR' },
-      { key: 'hubunganPelapor', label: 'Hubungan dengan Almarhum/Almarhumah', type: 'text', required: true, section: 'PELAPOR', placeholder: 'Anak Kandung / Istri / Suami' },
+      { key: 'hubunganPelapor', label: 'Hubungan dengan Almarhum/Almarhumah', type: 'select', required: true, section: 'PELAPOR', options: F09_HUBUNGAN_PELAPOR_OPTIONS },
     ],
   },
   {
@@ -433,7 +616,7 @@ export const LETTER_DEFINITIONS: LetterDefinition[] = [
       { key: 'jenisKelamin', label: 'Jenis Kelamin', type: 'select', required: true, options: JENIS_KELAMIN_OPTIONS },
       { key: 'pekerjaan', label: 'Pekerjaan', type: 'text', required: true },
       { key: 'agama', label: 'Agama', type: 'select', required: true, options: AGAMA_OPTIONS, defaultValue: 'Islam' },
-      { key: 'statusJandaDuda', label: 'Status Keterangan', type: 'select', required: true, options: ['Janda', 'Duda'] },
+      { key: 'statusPerkawinan', label: 'Status Perkawinan', type: 'select', required: true, options: F20_STATUS_PERKAWINAN_OPTIONS },
       { key: 'alamatDetail', label: 'Alamat Jalan / Dusun', type: 'text', required: false },
       { key: 'keperluan', label: 'Keperluan', type: 'text', required: true, defaultValue: 'Melengkapi Persyaratan Administrasi' },
     ],
@@ -459,7 +642,6 @@ export const LETTER_DEFINITIONS: LetterDefinition[] = [
       { key: 'anakNik', label: 'NIK Anak / Siswa', type: 'text', required: true, section: 'ANAK' },
       { key: 'anakTtl', label: 'Tempat / Tgl. Lahir Anak', type: 'text', required: true, section: 'ANAK' },
       { key: 'anakJk', label: 'Jenis Kelamin Anak', type: 'select', required: true, section: 'ANAK', options: JENIS_KELAMIN_OPTIONS },
-      { key: 'anakAlamat', label: 'Alamat Anak / Siswa', type: 'text', required: true, section: 'ANAK' },
       { key: 'keperluan', label: 'Keperluan (Tujuan Instansi / Sekolah)', type: 'text', required: true, section: 'UTAMA', defaultValue: 'Melengkapi Persyaratan Administrasi ke ' },
     ],
   },
@@ -514,7 +696,7 @@ export const LETTER_DEFINITIONS: LetterDefinition[] = [
     documentTitle: 'SURAT KETERANGAN BELUM MEMILIKI RUMAH',
     numberPrefix: 'B/045.2',
     description: 'Keterangan untuk persyaratan KPR subsidi atau bantuan perumahan.',
-    defaultKeperluan: 'Melengkapi Persyaratan KPR / Bantuan Perumahan',
+    defaultKeperluan: 'Melengkapi Persyaratan Administrasi',
     defaultSignatoryId: 'KASI_PEMERINTAHAN',
     fields: [
       { key: 'nama', label: 'Nama Lengkap', type: 'text', required: true },
@@ -525,7 +707,7 @@ export const LETTER_DEFINITIONS: LetterDefinition[] = [
       { key: 'agama', label: 'Agama', type: 'select', required: true, options: AGAMA_OPTIONS, defaultValue: 'Islam' },
       { key: 'pekerjaan', label: 'Pekerjaan', type: 'text', required: true },
       { key: 'alamatDetail', label: 'Alamat Jalan / Dusun', type: 'text', required: false },
-      { key: 'keperluan', label: 'Keperluan', type: 'text', required: true, defaultValue: 'Melengkapi Persyaratan KPR / Bantuan Perumahan' },
+      { key: 'keperluan', label: 'Keperluan', type: 'text', required: true, defaultValue: 'Melengkapi Persyaratan Administrasi' },
     ],
   },
   {

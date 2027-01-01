@@ -10,6 +10,7 @@ import {
   getF09AlmarhumAlamatLines,
   getF09PelaporAlamatLines,
   getF11AsalAlamatLines,
+  getF20StatusFromGender,
   getFullAddress,
   getLetterNumber,
   KELURAHAN_INFO,
@@ -126,9 +127,11 @@ function drawTitle(
   return y + 14;
 }
 
+type KeyValueRow = [string, string] | [string, string, boolean];
+
 function drawKeyValueRows(
   doc: jsPDF,
-  rows: [string, string][],
+  rows: KeyValueRow[],
   startY: number,
   leftX = 28,
   colonX = 76,
@@ -143,9 +146,12 @@ function drawKeyValueRows(
   doc.setFontSize(fontSize);
   doc.setLineHeightFactor(lineHeightFactor);
   const lineH = fontSize * 0.352778 * lineHeightFactor;
-  for (const [label, value] of rows) {
+  for (const row of rows) {
+    const [label, value, isBold] = row;
+    doc.setFont('helvetica', 'normal');
     doc.text(label, leftX, y);
     doc.text(':', colonX, y);
+    doc.setFont('helvetica', isBold ? 'bold' : 'normal');
     const segments = (value || '-').split('\n');
     const wrapped = segments.flatMap((seg) => {
       const text = seg.trim();
@@ -155,6 +161,7 @@ function drawKeyValueRows(
     doc.text(wrapped, colonX + 4, y);
     y += wrapped.length * lineH + rowGap;
   }
+  doc.setFont('helvetica', 'normal');
   return y;
 }
 
@@ -225,6 +232,115 @@ function drawIndentedParagraph(
     y += lineH;
   });
 
+  return y;
+}
+
+interface RichSegment {
+  text: string;
+  bold?: boolean;
+}
+
+interface RichWord {
+  runs: { text: string; bold: boolean }[];
+  width: number;
+}
+
+function drawRichIndentedParagraph(
+  doc: jsPDF,
+  segments: RichSegment[],
+  leftX: number,
+  startY: number,
+  maxWidth: number,
+  indentMm = 12,
+  lineHeightFactor = 1.45,
+  justify = true,
+  fontSize = 12,
+  fontName: 'helvetica' | 'times' = 'helvetica'
+): number {
+  doc.setFontSize(fontSize);
+  doc.setLineHeightFactor(lineHeightFactor);
+  const lineH = fontSize * 0.352778 * lineHeightFactor;
+
+  doc.setFont(fontName, 'normal');
+  const spaceW = doc.getTextWidth(' ');
+
+  const words: RichWord[] = [];
+  let prevEndedWithSpace = true;
+
+  for (const seg of segments) {
+    const raw = (seg.text || '').replace(/\s+/g, ' ');
+    if (!raw) continue;
+    const isBold = Boolean(seg.bold);
+    const parts = raw.split(/( )/);
+    for (const part of parts) {
+      if (!part) continue;
+      if (part === ' ') {
+        prevEndedWithSpace = true;
+        continue;
+      }
+      doc.setFont(fontName, isBold ? 'bold' : 'normal');
+      const partW = doc.getTextWidth(part);
+      if (!prevEndedWithSpace && words.length > 0) {
+        const lastWord = words[words.length - 1];
+        const lastRun = lastWord.runs[lastWord.runs.length - 1];
+        if (lastRun && lastRun.bold === isBold) {
+          lastRun.text += part;
+        } else {
+          lastWord.runs.push({ text: part, bold: isBold });
+        }
+        lastWord.width += partW;
+      } else {
+        words.push({ runs: [{ text: part, bold: isBold }], width: partW });
+      }
+      prevEndedWithSpace = false;
+    }
+  }
+
+  if (words.length === 0) return startY;
+
+  const lines: RichWord[][] = [];
+  let currentLine: RichWord[] = [];
+  let currentW = 0;
+
+  for (const word of words) {
+    const availW = lines.length === 0 ? maxWidth - indentMm : maxWidth;
+    const addW = currentLine.length === 0 ? word.width : spaceW + word.width;
+    if (currentLine.length > 0 && currentW + addW > availW + 0.05) {
+      lines.push(currentLine);
+      currentLine = [word];
+      currentW = word.width;
+    } else {
+      currentLine.push(word);
+      currentW += addW;
+    }
+  }
+  if (currentLine.length > 0) lines.push(currentLine);
+
+  let y = startY;
+  lines.forEach((lineWords, idx) => {
+    const isFirst = idx === 0;
+    const isLast = idx === lines.length - 1;
+    const lineStartX = isFirst ? leftX + indentMm : leftX;
+    const targetW = isFirst ? maxWidth - indentMm : maxWidth;
+    const wordsTotalW = lineWords.reduce((sum, w) => sum + w.width, 0);
+    const gap =
+      justify && !isLast && lineWords.length > 1
+        ? Math.max(spaceW, (targetW - wordsTotalW) / (lineWords.length - 1))
+        : spaceW;
+
+    let curX = lineStartX;
+    lineWords.forEach((w) => {
+      for (const r of w.runs) {
+        doc.setFont(fontName, r.bold ? 'bold' : 'normal');
+        doc.text(r.text, curX, y);
+        curX += doc.getTextWidth(r.text);
+      }
+      curX += gap;
+    });
+    y += lineH;
+  });
+
+  doc.setFont(fontName, 'normal');
   return y;
 }
 
@@ -369,21 +485,26 @@ function buildF09LandscapePdf(app: LetterApplication, nomor: string): jsPDF {
       if (!dryRun) drawLines(introLines, innerLeft, y, lineH);
       y += introLines.length * lineH + secGap + 0.6;
 
-      const miniRows = (rows: [string, string][], startY: number): number => {
+      const miniRows = (rows: ([string, string] | [string, string, boolean])[], startY: number): number => {
         let ry = startY;
         doc.setFont('times', 'normal');
         doc.setFontSize(bodySize);
-        for (const [label, val] of rows) {
+        for (const row of rows) {
+          const [label, val, isBold] = row;
+          doc.setFont('times', isBold ? 'bold' : 'normal');
           const lines = (val || '-')
             .split('\n')
             .flatMap((seg) => doc.splitTextToSize(seg || '-', valueMaxW) as string[]);
           if (!dryRun) {
+            doc.setFont('times', 'normal');
             doc.text(label, innerLeft, ry);
             doc.text(':', colonX, ry);
+            doc.setFont('times', isBold ? 'bold' : 'normal');
             drawLines(lines, valueX, ry, lineH);
           }
           ry += Math.max(1, lines.length) * lineH;
         }
+        doc.setFont('times', 'normal');
         return ry;
       };
 
@@ -402,15 +523,26 @@ function buildF09LandscapePdf(app: LetterApplication, nomor: string): jsPDF {
       y += secGap;
 
       // Bagian 2: Waktu & Tempat Meninggal
-      doc.setFont('times', 'normal');
-      if (!dryRun) doc.text('Telah meninggal dunia pada :', innerLeft, y);
+      if (!dryRun) {
+        doc.setFont('times', 'normal');
+        const p1 = 'Telah ';
+        const p2 = 'meninggal dunia';
+        const p3 = ' pada :';
+        doc.text(p1, innerLeft, y);
+        const w1 = doc.getTextWidth(p1);
+        doc.setFont('times', 'bold');
+        doc.text(p2, innerLeft + w1, y);
+        const w2 = doc.getTextWidth(p2);
+        doc.setFont('times', 'normal');
+        doc.text(p3, innerLeft + w1 + w2, y);
+      }
       y += lineH + Math.max(1.2, secGap * 0.75);
       y = miniRows(
         [
           ['Hari/Tanggal', f.hariTanggalWafat || '-'],
           ['Waktu', `Pukul ${f.waktuWafat || '-'} WIB`],
-          ['Di', tempatWafatText],
-          ['Dikarenakan', f.penyebabWafat || '-'],
+          ['Di', tempatWafatText, true],
+          ['Dikarenakan', f.penyebabWafat || '-', true],
           ['Dimakamkan', dimakamkanText],
         ],
         y
@@ -666,12 +798,30 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     f7Doc.text('BANJAR', leftM + 11, fy);
     fy += 7.5;
 
-    f7Doc.setFont('helvetica', 'normal');
-    f7Doc.setFontSize(11);
-    const introF7 =
-      '        Dengan hormat, dengan ini kami sampaikan permohonan usulan kepesertaan Penerima Bantuan Iuran Jaminan Kesehatan Nasional (PBI JKN) bagi warga masyarakat Kelurahan Mekarsari Kecamatan Banjar Kota Banjar yang saat ini belum memiliki Kartu Jaminan Kesehatan, sebagai berikut :';
-    f7Doc.text(introF7, leftM, fy, { maxWidth: textW, align: 'justify' });
-    fy += f7Doc.splitTextToSize(introF7, textW).length * 5.2 + 3;
+    fy =
+      drawRichIndentedParagraph(
+        f7Doc,
+        [
+          {
+            text: 'Dengan hormat, dengan ini kami sampaikan permohonan usulan kepesertaan ',
+          },
+          {
+            text: 'Penerima Bantuan Iuran Jaminan Kesehatan Nasional (PBI JKN)',
+            bold: true,
+          },
+          {
+            text: ' bagi warga masyarakat Kelurahan Mekarsari Kecamatan Banjar Kota Banjar yang saat ini belum memiliki Kartu Jaminan Kesehatan, sebagai berikut :',
+          },
+        ],
+        leftM,
+        fy,
+        textW,
+        10,
+        1.34,
+        true,
+        11,
+        'helvetica'
+      ) + 3;
 
     autoTable(f7Doc, {
       startY: fy,
@@ -701,7 +851,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
         2: { halign: 'center', cellWidth: 36, fontSize: 8.6 },
         3: { cellWidth: 34 },
         4: { cellWidth: 42 },
-        5: { halign: 'center', cellWidth: 25 },
+        5: { halign: 'center', cellWidth: 25, fontStyle: 'bold' },
       },
     });
     fy = ((f7Doc as any).lastAutoTable?.finalY || fy + 25) + 5.5;
@@ -842,6 +992,26 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
       ) + gapAfter;
   };
 
+  const writeRichJustified = (
+    segments: RichSegment[],
+    gapAfter = secGap,
+    indentMm = 0
+  ) => {
+    y =
+      drawRichIndentedParagraph(
+        doc,
+        segments,
+        leftMargin,
+        y,
+        textWidth,
+        indentMm,
+        bodyLineFactor,
+        true,
+        bodyFontSize,
+        'helvetica'
+      ) + gapAfter;
+  };
+
   const writeKeperluan = (text: string, gapAfter = secGap) => {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(bodyFontSize);
@@ -872,8 +1042,17 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
       kvOpts
     );
     y += secGap;
-    writeJustified(
-      `Bahwa orang tersebut menurut keterangan dari Ketua RT/RW setempat, benar saat ini tinggal/berdomisili di ${fullAddress} ${KELURAHAN_INFO.wilayahSuffix}.`,
+    writeRichJustified(
+      [
+        {
+          text: 'Bahwa orang tersebut menurut keterangan dari Ketua RT/RW setempat, benar saat ini ',
+        },
+        {
+          text: `tinggal/berdomisili di ${fullAddress} ${KELURAHAN_INFO.wilayahSuffix}`,
+          bold: true,
+        },
+        { text: '.' },
+      ],
       secGap,
       12
     );
@@ -897,7 +1076,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     );
   } else if (app.letterCode === 'F.13') {
     const sub = app.f13SubType || 'PT';
-    const rows: [string, string][] = [];
+    const rows: KeyValueRow[] = [];
     if (sub === 'PT') {
       rows.push(['Nama PT', f.namaEntitas || '-'], ['Direktur', f.pimpinan || '-']);
     } else if (sub === 'CV') {
@@ -921,9 +1100,18 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     rows.push(['Alamat', addrText]);
     y = drawKeyValueRows(doc, rows, y, kvLeftX, kvColonX, kvMaxW, kvOpts);
     y += secGap;
-    writeJustified(
-      `Benar bahwa ${f.namaEntitas || '-'} tersebut di atas menurut sepengetahuan kami serta berdasarkan keterangan dari Ketua RT/RW setempat, benar beralamat/berdomisili di ${fullAddress} ${KELURAHAN_INFO.wilayahSuffix}.`
-    );
+    writeRichJustified([
+      { text: 'Benar bahwa ' },
+      { text: f.namaEntitas || '-', bold: true },
+      {
+        text: ' tersebut di atas menurut sepengetahuan kami serta berdasarkan keterangan dari Ketua RT/RW setempat, benar ',
+      },
+      {
+        text: `beralamat/berdomisili di ${fullAddress} ${KELURAHAN_INFO.wilayahSuffix}`,
+        bold: true,
+      },
+      { text: '.' },
+    ]);
     writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :', 1.6);
     writeKeperluan(f.keperluan || def.defaultKeperluan);
     writeJustified('Demikian, surat keterangan ini kami buat dengan sebenarnya untuk dapat dipergunakan sebagaimana mestinya.');
@@ -946,8 +1134,14 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
       kvOpts
     );
     y += secGap;
-    writeJustified(
-      'Berdasarkan surat keterangan yang bersangkutan dan diketahui RT/RW setempat, orang tersebut di atas adalah benar warga penduduk Kelurahan Mekarsari Kecamatan Banjar Kota Banjar, dan yang bersangkutan benar pada saat ini merupakan keluarga TIDAK MAMPU, dan merupakan orang tua/wali dari :',
+    writeRichJustified(
+      [
+        {
+          text: 'Berdasarkan surat keterangan yang bersangkutan dan diketahui RT/RW setempat, orang tersebut di atas adalah benar warga penduduk Kelurahan Mekarsari Kecamatan Banjar Kota Banjar, dan yang bersangkutan benar pada saat ini merupakan keluarga ',
+        },
+        { text: 'TIDAK MAMPU', bold: true },
+        { text: ', dan merupakan orang tua/wali dari :' },
+      ],
       secGap
     );
     y = drawKeyValueRows(
@@ -997,9 +1191,16 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
       kvOpts
     );
     y += secGap;
-    writeJustified(
-      `Orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari Kecamatan Banjar Kota Banjar, menurut keterangan dari yang bersangkutan dan berdasarkan keterangan dari RT/RW setempat, saat ini mempunyai penghasilan sebesar Rp. ${formatRupiah(nominal)},- (${terbilang}) per bulan.`
-    );
+    writeRichJustified([
+      {
+        text: 'Orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari Kecamatan Banjar Kota Banjar, menurut keterangan dari yang bersangkutan dan berdasarkan keterangan dari RT/RW setempat, saat ini mempunyai ',
+      },
+      {
+        text: `penghasilan sebesar Rp. ${formatRupiah(nominal)},- (${terbilang})`,
+        bold: true,
+      },
+      { text: ' per bulan.' },
+    ]);
     writeJustified('Surat keterangan ini akan dipergunakan untuk :', 1.6);
     writeKeperluan(f.keperluan || def.defaultKeperluan);
     writeJustified('Demikian surat keterangan ini kami buat untuk dapat dipergunakan sebagaimana mestinya.');
@@ -1022,8 +1223,17 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
       kvOpts
     );
     y += secGap;
-    writeJustified(
-      `Benar yang bersangkutan adalah penduduk/warga sesuai alamat di atas, serta berdasarkan keterangan dari Ketua RT/RW setempat dan keterangan dari yang bersangkutan mempunyai usaha di bidang : "${f.bidangUsaha || '-'}".`,
+    writeRichJustified(
+      [
+        {
+          text: 'Benar yang bersangkutan adalah penduduk/warga sesuai alamat di atas, serta berdasarkan keterangan dari Ketua RT/RW setempat dan keterangan dari yang bersangkutan mempunyai ',
+        },
+        {
+          text: `usaha di bidang : "${f.bidangUsaha || '-'}"`,
+          bold: true,
+        },
+        { text: '.' },
+      ],
       secGap,
       8.5
     );
@@ -1031,6 +1241,9 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     writeKeperluan(f.keperluan || def.defaultKeperluan);
     writeJustified('Demikian, surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.', secGap, 8.5);
   } else if (app.letterCode === 'F.20') {
+    const f20Status =
+      getF20StatusFromGender(f.jenisKelamin) ||
+      (f.statusJandaDuda ? String(f.statusJandaDuda).trim().toUpperCase() : '');
     y = drawKeyValueRows(
       doc,
       [
@@ -1039,7 +1252,10 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
         ['Jenis Kelamin', f.jenisKelamin || '-'],
         ['Pekerjaan', f.pekerjaan || '-'],
         ['Agama', f.agama || '-'],
-        ['Status', f.statusJandaDuda || '-'],
+        ...(f.statusPerkawinan
+          ? [['Status Perkawinan', f.statusPerkawinan] as KeyValueRow]
+          : []),
+        ['Status Keterangan', f20Status || '-', true],
         ['Alamat', addrText],
       ],
       y,
@@ -1049,8 +1265,14 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
       kvOpts
     );
     y += secGap;
-    writeJustified(
-      `Benar yang bersangkutan adalah penduduk/warga sesuai alamat di atas, serta berdasarkan keterangan dari Ketua RT/RW setempat dan keterangan dari yang bersangkutan, orang tersebut berstatus ${f.statusJandaDuda || 'Janda/Duda'}.`,
+    writeRichJustified(
+      [
+        {
+          text: 'Benar yang bersangkutan adalah penduduk/warga sesuai alamat di atas, serta berdasarkan keterangan dari Ketua RT/RW setempat dan keterangan dari yang bersangkutan, orang tersebut berstatus ',
+        },
+        { text: f20Status || 'JANDA / DUDA', bold: true },
+        { text: '.' },
+      ],
       secGap,
       8.5
     );
@@ -1064,12 +1286,12 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
         ['Nama Pemilik', f.nama || app.applicantName],
         ['NIK', f.nik || app.applicantNik || '-'],
         ['Tempat/Tgl. Lahir', f.ttl || '-'],
-        ...(f.jenisKelamin ? [['Jenis Kelamin', f.jenisKelamin] as [string, string]] : []),
-        ...(f.statusPerkawinan ? [['Status Perkawinan', f.statusPerkawinan] as [string, string]] : []),
-        ...(f.agama ? [['Agama', f.agama] as [string, string]] : []),
+        ...(f.jenisKelamin ? [['Jenis Kelamin', f.jenisKelamin] as KeyValueRow] : []),
+        ...(f.statusPerkawinan ? [['Status Perkawinan', f.statusPerkawinan] as KeyValueRow] : []),
+        ...(f.agama ? [['Agama', f.agama] as KeyValueRow] : []),
         ['Pekerjaan', f.pekerjaan || '-'],
-        ['Nama Usaha', f.namaUsaha || '-'],
-        ['Bidang Usaha', f.bidangUsaha || '-'],
+        ['Nama Usaha', f.namaUsaha || '-', true],
+        ['Bidang Usaha', f.bidangUsaha || '-', true],
         [
           'Alamat Usaha',
           getCustomOrDefaultAddressLines(
@@ -1088,8 +1310,19 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
       kvOpts
     );
     y += secGap;
-    writeJustified(
-      `Benar bahwa usaha "${f.namaUsaha || '-'}" milik yang bersangkutan tersebut di atas berdasarkan keterangan Ketua RT/RW setempat berdomisili di ${f.alamatUsaha || fullAddress} ${KELURAHAN_INFO.wilayahSuffix}.`,
+    writeRichJustified(
+      [
+        { text: 'Benar bahwa usaha ' },
+        { text: `"${f.namaUsaha || '-'}"`, bold: true },
+        {
+          text: ' milik yang bersangkutan tersebut di atas berdasarkan keterangan Ketua RT/RW setempat ',
+        },
+        {
+          text: `berdomisili di ${f.alamatUsaha || fullAddress} ${KELURAHAN_INFO.wilayahSuffix}`,
+          bold: true,
+        },
+        { text: '.' },
+      ],
       secGap,
       8.5
     );
@@ -1098,7 +1331,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
     writeJustified('Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.', secGap, 8.5);
   } else {
     // F.19, F.27, F.38
-    const rows: [string, string][] =
+    const rows: KeyValueRow[] =
       app.letterCode === 'F.38'
         ? [
             ['Nama', f.nama || app.applicantName],
@@ -1113,7 +1346,7 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
             ['Nama', f.nama || app.applicantName],
             ['NIK', f.nik || app.applicantNik || '-'],
             ['Tempat/Tgl. Lahir', f.ttl || '-'],
-            ...(f.statusPerkawinan ? [['Status Perkawinan', f.statusPerkawinan] as [string, string]] : []),
+            ...(f.statusPerkawinan ? [['Status Perkawinan', f.statusPerkawinan] as KeyValueRow] : []),
             ['Jenis Kelamin', f.jenisKelamin || '-'],
             ['Agama', f.agama || '-'],
             ['Pekerjaan', f.pekerjaan || '-'],
@@ -1121,15 +1354,49 @@ export async function generateOfficialLetterPdfBytes(app: LetterApplication): Pr
           ];
     y = drawKeyValueRows(doc, rows, y, kvLeftX, kvColonX, kvMaxW, kvOpts);
     y += secGap;
-    let bodyStatement = `Benar orang tersebut di atas adalah penduduk/warga ${KELURAHAN_INFO.wilayahSuffix}.`;
     if (app.letterCode === 'F.19') {
-      bodyStatement = `Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut pernyataan yang bersangkutan serta keterangan Ketua RT/RW setempat benar berstatus Belum Menikah.`;
+      writeRichJustified(
+        [
+          {
+            text: 'Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut pernyataan yang bersangkutan serta keterangan Ketua RT/RW setempat benar berstatus ',
+          },
+          { text: 'BELUM MENIKAH', bold: true },
+          { text: '.' },
+        ],
+        secGap,
+        8.5
+      );
     } else if (app.letterCode === 'F.27') {
-      bodyStatement = `Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut pernyataan yang bersangkutan serta keterangan Ketua RT/RW setempat saat ini Belum Memiliki Rumah.`;
+      writeRichJustified(
+        [
+          {
+            text: 'Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut pernyataan yang bersangkutan serta keterangan Ketua RT/RW setempat saat ini ',
+          },
+          { text: 'BELUM MEMILIKI RUMAH', bold: true },
+          { text: '.' },
+        ],
+        secGap,
+        8.5
+      );
     } else if (app.letterCode === 'F.38') {
-      bodyStatement = `Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut pernyataan dari yang bersangkutan serta keterangan dari Ketua RT/RW setempat benar orang tersebut di atas Belum Bekerja.`;
+      writeRichJustified(
+        [
+          {
+            text: 'Benar orang tersebut di atas adalah penduduk/warga Kelurahan Mekarsari dan menurut pernyataan dari yang bersangkutan serta keterangan dari Ketua RT/RW setempat benar orang tersebut di atas ',
+          },
+          { text: 'BELUM BEKERJA', bold: true },
+          { text: '.' },
+        ],
+        secGap,
+        8.5
+      );
+    } else {
+      writeJustified(
+        `Benar orang tersebut di atas adalah penduduk/warga ${KELURAHAN_INFO.wilayahSuffix}.`,
+        secGap,
+        8.5
+      );
     }
-    writeJustified(bodyStatement, secGap, 8.5);
     writeJustified('Surat keterangan ini akan dipergunakan untuk keperluan :', 1.6, 8.5);
     writeKeperluan(f.keperluan || def.defaultKeperluan);
     writeJustified('Demikian surat keterangan ini kami buat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.', secGap, 8.5);

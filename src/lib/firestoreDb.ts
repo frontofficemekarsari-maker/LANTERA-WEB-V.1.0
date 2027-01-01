@@ -42,6 +42,14 @@ import {
   MAX_ATTACHMENT_CHUNKS,
   splitBase64IntoChunks,
 } from './attachmentEncoding';
+import { isTransientFirestoreTransportError } from './firestoreResilience';
+import {
+  isValidSignatoryId,
+  matchesSupervisorAssignment,
+  normalizeStaffRole,
+  normalizeUserRole,
+  VALID_SIGNATORY_IDS,
+} from '../constants/lantera';
 import {
   auth,
   db,
@@ -65,13 +73,7 @@ export const TRIAL_END_LABEL = '01 Januari 2027';
 
 const VALID_ID_RE = /^[a-zA-Z0-9_\-]+$/;
 const VALID_F13_SUBTYPES = new Set<F13SubType>(['PT', 'CV', 'LEMBAGA', 'SEKOLAH', 'KANTOR']);
-const VALID_SIGNATORIES = new Set<SignatoryId>([
-  'LURAH',
-  'SEKLUR',
-  'KASI_PEMERINTAHAN',
-  'KASI_EKBANG',
-  'KASI_KESMAS',
-]);
+const VALID_SIGNATORIES = VALID_SIGNATORY_IDS;
 const RW_VISIBLE_STATUSES: ApplicationStatus[] = [
   'SUBMITTED_TO_RW',
   'REJECTED_BY_RW',
@@ -516,16 +518,13 @@ function docToPetugas(data: Record<string, unknown>, docId: string): StaffAccoun
     username: safeStr(data.username || '-', 60),
     authEmail: typeof data.authEmail === 'string' ? data.authEmail : undefined,
     displayName: safeStr(data.displayName || '-', 120),
-    role: (data.role || 'KETUA_RT') as Exclude<UserRole, 'WARGA'>,
+    role: normalizeStaffRole(data.role),
     email: typeof data.email === 'string' ? data.email : undefined,
     phone: typeof data.phone === 'string' ? data.phone : undefined,
     rt: typeof data.rt === 'string' ? data.rt : undefined,
     rw: typeof data.rw === 'string' ? data.rw : undefined,
     lingkungan: typeof data.lingkungan === 'string' ? data.lingkungan : undefined,
-    signatoryId:
-      typeof data.signatoryId === 'string' && VALID_SIGNATORIES.has(data.signatoryId as SignatoryId)
-        ? (data.signatoryId as SignatoryId)
-        : undefined,
+    signatoryId: isValidSignatoryId(data.signatoryId) ? data.signatoryId : undefined,
     active: data.active !== false,
     createdAt,
     updatedAt,
@@ -534,7 +533,12 @@ function docToPetugas(data: Record<string, unknown>, docId: string): StaffAccoun
 
 function buildPermohonanQuery(user: SessionUser) {
   const col = collection(db, COLLECTION_PERMOHONAN);
-  if (user.role === 'ADMIN' || user.role === 'SUPERVISOR' || user.role === 'FRONT_OFFICE') {
+  if (
+    user.role === 'ADMIN' ||
+    user.role === 'MANAGER' ||
+    user.role === 'SUPERVISOR' ||
+    user.role === 'FRONT_OFFICE'
+  ) {
     return query(col, limit(500));
   }
   if (user.role === 'KETUA_RT') {
@@ -582,6 +586,11 @@ export function subscribePermohonanForUser(
       onData(items);
     },
     (error) => {
+      if (isTransientFirestoreTransportError(error)) {
+        console.warn('[LANTERA] Listener permohonan terputus sementara, menyambung ulang...');
+        onError?.(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
       try {
         handleFirestoreError(error, OperationType.LIST, COLLECTION_PERMOHONAN);
       } catch (wrapped) {
@@ -822,7 +831,7 @@ export async function createPermohonan(
   const reqSignatory = safeStr(body.assignedSignatoryId, 30) as SignatoryId;
   const assignedSignatoryId: SignatoryId = VALID_SIGNATORIES.has(reqSignatory)
     ? reqSignatory
-    : 'LURAH';
+    : 'SEKLUR';
 
   const { sequenceNumber, ticketNumber } = await nextTicketNumber();
   const id = makeDocId('app');
@@ -837,7 +846,9 @@ export async function createPermohonan(
       action: 'SUBMIT',
       note:
         source === 'FRONT_OFFICE'
-          ? `Diajukan melalui Front Office dan diteruskan ke Supervisor (${assignedSignatoryId}).`
+          ? assignedSignatoryId === 'LURAH'
+            ? 'Diajukan melalui Front Office (penandatangan dokumen: Lurah Mekarsari).'
+            : `Diajukan melalui Front Office dan diteruskan ke Supervisor (${assignedSignatoryId}).`
           : `Diajukan mandiri oleh warga dan diteruskan ke Ketua RT ${rt} / RW ${rw}.`,
       declarationChecked: true,
     },
@@ -1048,11 +1059,14 @@ export async function resubmitPermohonan(
 }
 
 export async function addPermohonanAttachmentMeta(
-  _user: SessionUser,
+  user: SessionUser,
   appId: string,
   meta: AttachmentMeta,
   blob?: Blob
 ): Promise<AttachmentMeta> {
+  if (user.role === 'MANAGER') {
+    throw new Error('Peran Manager hanya memiliki akses baca dan tidak dapat mengunggah lampiran.');
+  }
   const existing = await getPermohonanById(appId);
   if (!existing) throw new Error('Berkas permohonan tidak ditemukan.');
   if (blob) {
@@ -1154,10 +1168,18 @@ export async function verifyPermohonan(
     if (existing.status !== 'SUBMITTED_TO_SUPERVISOR') {
       throw new Error('Berkas ini tidak berada pada tahap verifikasi Supervisor.');
     }
+    if (user.signatoryId === 'LURAH') {
+      throw new Error('Lurah hanya memiliki hak monitoring (Manager) dan bukan verifikator Supervisor.');
+    }
+    if (!matchesSupervisorAssignment(existing, user)) {
+      throw new Error('Berkas ini tidak ditugaskan ke unit/jabatan Supervisor Anda.');
+    }
     nextStatus = decision === 'APPROVE' ? 'READY_TO_PRINT' : 'REJECTED_BY_SUPERVISOR';
     action = decision === 'APPROVE' ? 'APPROVE_SUPERVISOR' : 'REJECT_SUPERVISOR';
     patch.rejectionReason = decision === 'REJECT' ? note : '';
     patch.rejectedByRole = decision === 'REJECT' ? 'SUPERVISOR' : '';
+  } else if (user.role === 'MANAGER') {
+    throw new Error('Peran Manager (Lurah) hanya memiliki hak baca dan tidak dapat memverifikasi atau menyetujui berkas.');
   } else if (user.role === 'ADMIN') {
     const nextMap: Record<ApplicationStatus, ApplicationStatus> = {
       SUBMITTED_TO_RT: decision === 'APPROVE' ? 'SUBMITTED_TO_RW' : 'REJECTED_BY_RT',
@@ -1242,6 +1264,9 @@ export async function bypassPermohonan(
     assignedSignatoryId?: SignatoryId;
   }
 ): Promise<LetterApplication> {
+  if (admin.role !== 'ADMIN') {
+    throw new Error('Hanya Admin yang dapat melakukan bypass darurat.');
+  }
   const existing = await getPermohonanById(id);
   if (!existing) throw new Error('Berkas tidak ditemukan.');
   const note = safeStr(payload.note, 400);
@@ -1269,6 +1294,9 @@ export async function bypassPermohonan(
     updatedAtIso: nowIso,
     updatedAt: serverTimestamp(),
   };
+  if (payload.assignedSignatoryId === 'LURAH') {
+    throw new Error('Lurah hanya menggunakan peran Manager (bukan verifikator Supervisor).');
+  }
   if (payload.assignedSignatoryId && VALID_SIGNATORIES.has(payload.assignedSignatoryId)) {
     patch.assignedSignatoryId = payload.assignedSignatoryId;
   }
@@ -1304,6 +1332,9 @@ export async function markPermohonanPrinted(
   user: SessionUser,
   id: string
 ): Promise<LetterApplication> {
+  if (user.role !== 'FRONT_OFFICE' && user.role !== 'ADMIN') {
+    throw new Error('Hanya Front Office atau Admin yang dapat menandai dokumen dicetak/selesai.');
+  }
   const existing = await getPermohonanById(id);
   if (!existing) throw new Error('Berkas tidak ditemukan.');
   if (existing.status !== 'READY_TO_PRINT' && existing.status !== 'COMPLETED') {
@@ -1362,6 +1393,9 @@ export async function savePermohonanDriveArchive(
   id: string,
   payload: { driveFileId: string; drivePdfUrl: string }
 ): Promise<LetterApplication> {
+  if (user.role !== 'FRONT_OFFICE' && user.role !== 'ADMIN') {
+    throw new Error('Hanya Front Office atau Admin yang dapat menyimpan arsip Google Drive.');
+  }
   const existing = await getPermohonanById(id);
   if (!existing) throw new Error('Berkas tidak ditemukan.');
   const driveFileId = safeStr(payload.driveFileId, 160);
@@ -1415,6 +1449,9 @@ export async function savePermohonanDriveArchive(
 }
 
 export async function deletePermohonan(admin: SessionUser, id: string): Promise<void> {
+  if (admin.role !== 'ADMIN') {
+    throw new Error('Hanya Admin yang dapat menghapus permohonan.');
+  }
   const path = `${COLLECTION_PERMOHONAN}/${id}`;
   await deleteAttachmentFilesForApplication(id);
   try {
@@ -1460,6 +1497,11 @@ export function subscribePetugasAccounts(
       onData(items);
     },
     (error) => {
+      if (isTransientFirestoreTransportError(error)) {
+        console.warn('[LANTERA] Listener akun petugas terputus sementara, menyambung ulang...');
+        onError?.(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
       try {
         handleFirestoreError(error, OperationType.LIST, COLLECTION_PETUGAS);
       } catch (wrapped) {
@@ -1479,18 +1521,27 @@ export async function listActiveSupervisors(): Promise<
       limit(50)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data() as Record<string, unknown>;
-      return {
-        username: safeStr(data.username, 60),
-        displayName: safeStr(data.displayName, 120),
-        signatoryId:
-          typeof data.signatoryId === 'string' &&
-          VALID_SIGNATORIES.has(data.signatoryId as SignatoryId)
-            ? (data.signatoryId as SignatoryId)
-            : undefined,
-      };
-    });
+    return snap.docs
+      .map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          username: safeStr(data.username, 60),
+          displayName: safeStr(data.displayName, 120),
+          signatoryId:
+            typeof data.signatoryId === 'string' &&
+            VALID_SIGNATORIES.has(data.signatoryId as SignatoryId)
+              ? (data.signatoryId as SignatoryId)
+              : undefined,
+        };
+      })
+      .filter((sup) => {
+        const uname = sup.username.trim().toLowerCase();
+        if (sup.signatoryId === 'LURAH') return false;
+        if (uname === 'lurah-mekarsari' || uname === 'lurah_mekarsari' || (uname.includes('lurah') && uname.includes('mekarsari'))) {
+          return false;
+        }
+        return true;
+      });
   } catch {
     return [];
   }
@@ -1511,6 +1562,9 @@ export async function createPetugasAccount(
     signatoryId?: SignatoryId;
   }
 ): Promise<StaffAccountSummary> {
+  if (actor.role !== 'ADMIN') {
+    throw new Error('Hanya Admin yang dapat menambahkan akun petugas.');
+  }
   const username = safeStr(input.username, 60);
   const displayName = safeStr(input.displayName, 120);
   const password = String(input.password || '');
@@ -1539,10 +1593,13 @@ export async function createPetugasAccount(
   if (input.rw?.trim()) petugasDoc.rw = safeCode(input.rw);
   if (input.lingkungan?.trim()) petugasDoc.lingkungan = safeStr(input.lingkungan, 80);
   if (input.role === 'SUPERVISOR') {
+    if (input.signatoryId === 'LURAH') {
+      throw new Error('Lurah hanya menggunakan peran Manager (monitoring), bukan Supervisor.');
+    }
     petugasDoc.signatoryId =
       input.signatoryId && VALID_SIGNATORIES.has(input.signatoryId)
         ? input.signatoryId
-        : 'LURAH';
+        : 'SEKLUR';
   }
 
   const path = `${COLLECTION_PETUGAS}/${newUid}`;
@@ -1597,6 +1654,9 @@ export async function updatePetugasAccount(
     active?: boolean;
   }
 ): Promise<void> {
+  if (actor.role !== 'ADMIN') {
+    throw new Error('Hanya Admin yang dapat memperbarui akun petugas.');
+  }
   const existingSnap = await getDoc(doc(db, COLLECTION_PETUGAS, id));
   if (!existingSnap.exists()) throw new Error('Akun petugas tidak ditemukan.');
   const existing = docToPetugas(existingSnap.data() as Record<string, unknown>, id);
@@ -1616,6 +1676,9 @@ export async function updatePetugasAccount(
     updateData.lingkungan = safeStr(patch.lingkungan, 80);
   }
   if (typeof patch.active === 'boolean') updateData.active = patch.active;
+  if (existing.role === 'SUPERVISOR' && patch.signatoryId === 'LURAH') {
+    throw new Error('Lurah hanya menggunakan peran Manager (bukan Supervisor).');
+  }
   if (patch.signatoryId && VALID_SIGNATORIES.has(patch.signatoryId)) {
     updateData.signatoryId = patch.signatoryId;
   }
@@ -1624,13 +1687,18 @@ export async function updatePetugasAccount(
   try {
     await updateDoc(doc(db, COLLECTION_PETUGAS, id), updateData);
     if (existing.role === 'SUPERVISOR') {
+      const syncedSignatory: SignatoryId =
+        ((updateData.signatoryId as SignatoryId) || existing.signatoryId) &&
+        ((updateData.signatoryId as SignatoryId) || existing.signatoryId) !== 'LURAH'
+          ? ((updateData.signatoryId as SignatoryId) || existing.signatoryId || 'SEKLUR')
+          : 'SEKLUR';
       await setDoc(
         doc(db, COLLECTION_SUPERVISORS, id),
         {
           uid: id,
           username: existing.username,
           displayName: String(updateData.displayName || existing.displayName),
-          signatoryId: (updateData.signatoryId as SignatoryId) || existing.signatoryId || 'LURAH',
+          signatoryId: syncedSignatory,
           active: typeof updateData.active === 'boolean' ? updateData.active : existing.active,
           updatedAt: serverTimestamp(),
         },
@@ -1649,6 +1717,9 @@ export async function updatePetugasAccount(
 }
 
 export async function deletePetugasAccount(actor: SessionUser, id: string): Promise<void> {
+  if (actor.role !== 'ADMIN') {
+    throw new Error('Hanya Admin yang dapat menghapus akun petugas.');
+  }
   if (id === actor.id) {
     throw new Error('Anda tidak dapat menghapus akun yang sedang digunakan.');
   }
@@ -1684,7 +1755,7 @@ export async function listLogAktivitas(maxItems = 150): Promise<LogAktivitasEntr
           letterCode: typeof data.letterCode === 'string' ? data.letterCode : undefined,
           actorUid: safeStr(data.actorUid, 128),
           actorName: safeStr(data.actorName || '-', 120),
-          actorRole: (data.actorRole || 'WARGA') as UserRole,
+          actorRole: normalizeUserRole(data.actorRole),
           action: safeStr(data.action, 40),
           note: typeof data.note === 'string' ? data.note : undefined,
           isBypass: typeof data.isBypass === 'boolean' ? data.isBypass : undefined,

@@ -4,6 +4,7 @@ export type UserRole =
   | 'KETUA_RW'
   | 'FRONT_OFFICE'
   | 'SUPERVISOR'
+  | 'MANAGER'
   | 'ADMIN';
 
 export type LetterCode =

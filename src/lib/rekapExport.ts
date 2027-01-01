@@ -154,6 +154,9 @@ export function formatOfficialJabatan(account: {
     }
     return 'Ketua RT';
   }
+  if (roleStr === 'MANAGER') {
+    return 'Manager (Lurah / Pimpinan)';
+  }
   if (roleStr === 'ADMIN') {
     return 'Administrator';
   }
@@ -629,7 +632,12 @@ export async function exportOfficialRekapExcel(
     [
       'ADMIN',
       'Administrator',
-      'Melihat dan mengekspor rekap global kelurahan serta seluruh akun (Front Office, Supervisor, Ketua RW, Ketua RT).',
+      'Melihat dan mengekspor rekap global kelurahan serta seluruh akun (Manager, Front Office, Supervisor, Ketua RW, Ketua RT).',
+    ],
+    [
+      'MANAGER',
+      'Manager (Lurah / Pimpinan)',
+      'Hanya baca / monitoring dan ekspor rekap serta progres kerja seluruh jabatan (FO 1, FO 2, Seklur, Kasi Pemerintahan, Kasi Ekbang, Kasi Kesmas), tanpa hak verifikasi atau hapus berkas.',
     ],
     [
       'FRONT_OFFICE',
@@ -638,7 +646,7 @@ export async function exportOfficialRekapExcel(
     ],
     [
       'SUPERVISOR',
-      'Lurah / Sekretaris Kelurahan / Kasi Pemerintahan / Kasi Ekbang / Kasi Kesmas',
+      'Sekretaris Kelurahan / Kasi Pemerintahan / Kasi Ekbang / Kasi Kesmas',
       'Nama jabatan saja (tanpa kode SPV). Hanya melihat dan mengekspor permohonan yang diarahkan ke pejabat tersebut.',
     ],
     [

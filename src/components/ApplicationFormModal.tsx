@@ -1,16 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Camera, Eye, FileUp, Loader2, Plus, ScanLine, Trash2, Usb, X } from 'lucide-react';
+import { Camera, Eye, FileUp, Loader2, Plus, Trash2, Usb, X } from 'lucide-react';
 import {
   AGAMA_OPTIONS,
   composePelaporAlamat,
+  F09_HUBUNGAN_PELAPOR_OPTIONS,
+  F09_PENYEBAB_WAFAT_OPTIONS,
+  F09_TEMPAT_WAFAT_OPTIONS,
   F13_SUBTYPES,
   findRtOfficial,
   findRwOfficial,
+  formatSignatoryDropdownLabel,
   getAttachmentInfo,
+  getF20StatusFromGender,
   getFullAddress,
   getLingkunganForRw,
   getRtOptionsForRw,
   getRwOptionsForLingkungan,
+  isFrontOffice1Or2,
+  isValidSignatoryId,
   JENIS_KELAMIN_OPTIONS,
   LETTER_DEFINITIONS,
   LETTER_MAP,
@@ -29,7 +36,6 @@ import {
 } from '../lib/firestoreDb';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { DocumentPreviewModal } from './DocumentPreviewModal';
-import { DocumentScannerModal } from './DocumentScannerModal';
 import { DayDateFieldInput, parseDayDateValue } from './DayDateFieldInput';
 import { F11AlamatKtpFields } from './F11AlamatKtpFields';
 import { JenisPekerjaanInput } from './JenisPekerjaanInput';
@@ -62,6 +68,23 @@ const ATTACHMENT_CATEGORIES: AttachmentCategory[] = [
 
 const GROUP_A_CODES: LetterCode[] = ['F.19', 'F.20', 'F.23', 'F.24', 'F.27', 'F.38'];
 const F11_STYLE_CODES: LetterCode[] = ['F.11', 'F.13', 'F.28'];
+const HIDE_PHONE_NIK_CODES: LetterCode[] = [
+  'F.09',
+  'F.13',
+  'F.19',
+  'F.20',
+  'F.22',
+  'F.23',
+  'F.24',
+  'F.27',
+  'F.28',
+  'F.38',
+];
+const F09_OTHER_OPTION_MAP: Record<string, string[]> = {
+  hubunganPelapor: F09_HUBUNGAN_PELAPOR_OPTIONS.filter((o) => o !== 'Lainnya'),
+  penyebabWafat: F09_PENYEBAB_WAFAT_OPTIONS.filter((o) => o !== 'Lainnya'),
+  tempatWafat: F09_TEMPAT_WAFAT_OPTIONS.filter((o) => o !== 'Lainnya'),
+};
 
 function makeAttachmentId(): string {
   const rand =
@@ -112,12 +135,22 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
   const [rw, setRw] = useState(initialRw);
   const [rt, setRt] = useState(initialRt);
   const [lingkungan, setLingkungan] = useState(initialLingkungan);
+  const rawInitialSignatory =
+    editingApp?.assignedSignatoryId || LETTER_MAP[editingApp?.letterCode || 'F.07'].defaultSignatoryId;
   const [assignedSignatoryId, setAssignedSignatoryId] = useState<SignatoryId>(
-    editingApp?.assignedSignatoryId || LETTER_MAP[editingApp?.letterCode || 'F.07'].defaultSignatoryId
+    isValidSignatoryId(rawInitialSignatory) ? rawInitialSignatory : 'SEKLUR'
   );
   const [assignedSupervisorUsername, setAssignedSupervisorUsername] = useState(
     editingApp?.assignedSupervisorUsername || ''
   );
+  const activeSupervisorOptions = supervisors.filter((sup) => {
+    const uname = (sup.username || '').trim().toLowerCase();
+    if (sup.signatoryId === 'LURAH') return false;
+    if (uname === 'lurah-mekarsari' || uname === 'lurah_mekarsari' || (uname.includes('lurah') && uname.includes('mekarsari'))) {
+      return false;
+    }
+    return true;
+  });
 
   const [formData, setFormData] = useState<Record<string, string>>(() => {
     if (editingApp) {
@@ -134,6 +167,13 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
               : '',
         };
       }
+      if (editingApp.letterCode === 'F.20') {
+        const autoStatus = getF20StatusFromGender(editingApp.formData?.jenisKelamin);
+        return {
+          ...editingApp.formData,
+          statusJandaDuda: autoStatus || editingApp.formData?.statusJandaDuda || '',
+        };
+      }
       return { ...editingApp.formData };
     }
     const def = LETTER_MAP['F.07'];
@@ -142,6 +182,24 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
       if (f.defaultValue) initial[f.key] = f.defaultValue;
     }
     return initial;
+  });
+
+  const [f09OtherValues, setF09OtherValues] = useState<
+    Record<string, { choice: string; custom: string }>
+  >(() => {
+    const init: Record<string, { choice: string; custom: string }> = {};
+    for (const [k, presets] of Object.entries(F09_OTHER_OPTION_MAP)) {
+      const existingVal =
+        editingApp?.letterCode === 'F.09' ? (editingApp.formData?.[k] || '').trim() : '';
+      if (!existingVal) {
+        init[k] = { choice: '', custom: '' };
+      } else if (presets.includes(existingVal)) {
+        init[k] = { choice: existingVal, custom: '' };
+      } else {
+        init[k] = { choice: 'Lainnya', custom: existingVal };
+      }
+    }
+    return init;
   });
 
   const [familyMembers, setFamilyMembers] = useState<FamilyMemberRow[]>(() => {
@@ -168,15 +226,11 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
   const [jenazahSameAddr, setJenazahSameAddr] = useState(
     () => editingApp?.formData?.jenazahAlamatSama === 'true'
   );
-  const [anakSameAddr, setAnakSameAddr] = useState(
-    () => editingApp?.formData?.anakAlamatSama === 'true'
-  );
   const [usahaSameAddr, setUsahaSameAddr] = useState(
     () => editingApp?.formData?.usahaAlamatSama === 'true'
   );
   const [pendingFiles, setPendingFiles] = useState<Partial<Record<AttachmentCategory, File>>>({});
   const [cameraTarget, setCameraTarget] = useState<AttachmentCategory | null>(null);
-  const [scannerTarget, setScannerTarget] = useState<AttachmentCategory | null>(null);
   const [usbScannerStatus, setUsbScannerStatus] = useState<'checking' | 'ready' | 'offline'>(
     'checking'
   );
@@ -204,6 +258,8 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
 
   const currentDef = LETTER_MAP[letterCode];
+  const hidePhoneAndNik =
+    isFrontOffice1Or2(user) && HIDE_PHONE_NIK_CODES.includes(letterCode);
 
   const alamatDetailField = useMemo(() => {
     return currentDef.fields.find((f) => f.key === 'alamatDetail') || null;
@@ -212,12 +268,13 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
   const visibleFields = useMemo(() => {
     return currentDef.fields.filter((f) => {
       if (f.key === 'alamatDetail') return false;
+      if (letterCode === 'F.22' && hidePhoneAndNik && f.key === 'anakNik') return false;
       if (currentDef.hasF13SubTypes && f.f13SubTypes) {
         return f.f13SubTypes.includes(f13SubType);
       }
       return true;
     });
-  }, [currentDef, f13SubType]);
+  }, [currentDef, f13SubType, hidePhoneAndNik, letterCode]);
 
   const computeJenazahFromPelapor = (
     pelaporDusun?: string,
@@ -386,15 +443,21 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     setLetterCode(nextCode);
     setSameAsApplicant(false);
     setJenazahSameAddr(false);
-    setAnakSameAddr(false);
     setUsahaSameAddr(false);
     const def = LETTER_MAP[nextCode];
-    setAssignedSignatoryId(def.defaultSignatoryId);
+    setAssignedSignatoryId(
+      isValidSignatoryId(def.defaultSignatoryId) ? def.defaultSignatoryId : 'SEKLUR'
+    );
     const initial: Record<string, string> = nextCode === 'F.07' ? { ket: '' } : {};
     for (const f of def.fields) {
       if (f.defaultValue) initial[f.key] = f.defaultValue;
     }
     setFormData(initial);
+    setF09OtherValues({
+      hubunganPelapor: { choice: '', custom: '' },
+      penyebabWafat: { choice: '', custom: '' },
+      tempatWafat: { choice: '', custom: '' },
+    });
     setFamilyMembers([]);
   };
 
@@ -433,13 +496,12 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
         setJenazahSameAddr(false);
         next.jenazahAlamatSama = 'false';
       }
-      if (key === 'anakAlamat' && letterCode === 'F.22' && anakSameAddr) {
-        setAnakSameAddr(false);
-        next.anakAlamatSama = 'false';
-      }
       if (key === 'alamatUsaha' && letterCode === 'F.28' && usahaSameAddr) {
         setUsahaSameAddr(false);
         next.usahaAlamatSama = 'false';
+      }
+      if (key === 'jenisKelamin' && letterCode === 'F.20') {
+        next.statusJandaDuda = getF20StatusFromGender(value);
       }
       if (key === 'penghasilanNominal' && letterCode === 'F.23') {
         const numeric = Number(value.replace(/[^\d]/g, ''));
@@ -451,16 +513,33 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     });
   };
 
-  // Sinkronisasi otomatis alamat Anak (F.22) / Alamat Usaha (F.28) saat checkbox "Sama dengan..." aktif
+  const handleF09SelectChange = (key: string, choice: string) => {
+    setF09OtherValues((prev) => {
+      const currentCustom = prev[key]?.custom || '';
+      const nextCustom = choice === 'Lainnya' ? currentCustom : '';
+      handleFieldChange(key, choice === 'Lainnya' ? nextCustom : choice);
+      return { ...prev, [key]: { choice, custom: nextCustom } };
+    });
+  };
+
+  const handleF09CustomChange = (key: string, custom: string) => {
+    setF09OtherValues((prev) => ({
+      ...prev,
+      [key]: { choice: 'Lainnya', custom },
+    }));
+    handleFieldChange(key, custom);
+  };
+
+  // Sinkronisasi otomatis alamat Anak (F.22 selalu mengikuti alamat Orang Tua/Wali) & Alamat Usaha (F.28)
   const currentDomisiliFull = useMemo(
     () => getFullAddress(formData.alamatDetail, lingkungan, rt, rw, false),
     [formData.alamatDetail, lingkungan, rt, rw]
   );
 
   useEffect(() => {
-    if (letterCode === 'F.22' && anakSameAddr) {
+    if (letterCode === 'F.22') {
       setFormData((prev) =>
-        prev.anakAlamat === currentDomisiliFull
+        prev.anakAlamat === currentDomisiliFull && prev.anakAlamatSama === 'true'
           ? prev
           : { ...prev, anakAlamat: currentDomisiliFull, anakAlamatSama: 'true' }
       );
@@ -472,7 +551,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
           : { ...prev, alamatUsaha: currentDomisiliFull, usahaAlamatSama: 'true' }
       );
     }
-  }, [letterCode, anakSameAddr, usahaSameAddr, currentDomisiliFull]);
+  }, [letterCode, usahaSameAddr, currentDomisiliFull]);
 
   const showUploadFeedback = useCallback(
     (cat: AttachmentCategory, message: string, isError = false, autoClearMs: number | null = 4500) => {
@@ -799,8 +878,32 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
     }
 
     if (letterCode === 'F.09') {
-      if (!formData.pelaporNik?.trim()) {
+      if (!hidePhoneAndNik && !formData.pelaporNik?.trim()) {
         setError('NIK Pelapor wajib diisi.');
+        return;
+      }
+      if (!(formData.hubunganPelapor || '').trim()) {
+        setError(
+          f09OtherValues.hubunganPelapor?.choice === 'Lainnya'
+            ? 'Mohon isi Hubungan dengan Almarhum/Almarhumah secara manual.'
+            : 'Mohon pilih Hubungan dengan Almarhum/Almarhumah.'
+        );
+        return;
+      }
+      if (!(formData.tempatWafat || '').trim()) {
+        setError(
+          f09OtherValues.tempatWafat?.choice === 'Lainnya'
+            ? 'Mohon isi tempat Meninggal Di secara manual.'
+            : 'Mohon pilih tempat Meninggal Di.'
+        );
+        return;
+      }
+      if (!(formData.penyebabWafat || '').trim()) {
+        setError(
+          f09OtherValues.penyebabWafat?.choice === 'Lainnya'
+            ? 'Mohon isi penyebab kematian (Dikarenakan) secara manual.'
+            : 'Mohon pilih penyebab kematian (Dikarenakan).'
+        );
         return;
       }
       const missingPart =
@@ -838,7 +941,10 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
       }
     }
 
-    if (letterCode === 'F.07' || letterCode === 'F.28' || GROUP_A_CODES.includes(letterCode)) {
+    if (
+      letterCode === 'F.07' ||
+      (!hidePhoneAndNik && (letterCode === 'F.28' || GROUP_A_CODES.includes(letterCode)))
+    ) {
       if (!applicantNik.trim() && !(formData.nik || '').trim()) {
         setError('NIK pemohon wajib diisi.');
         return;
@@ -877,6 +983,11 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
       }
     }
 
+    if (isStaffEntry && !isResubmit && !assignedSupervisorUsername.trim()) {
+      setError('Pejabat Verifikator wajib dipilih sebelum mengirim permohonan.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const applicantKet =
@@ -899,8 +1010,24 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
           ? {
               ...baseFormData,
               pelaporNama: effectiveName,
-              pelaporNik: (formData.pelaporNik || '').trim(),
+              pelaporNik: hidePhoneAndNik
+                ? editingApp?.formData?.pelaporNik || ''
+                : (formData.pelaporNik || '').trim(),
+              hubunganPelapor: (formData.hubunganPelapor || '').trim(),
+              tempatWafat: (formData.tempatWafat || '').trim(),
+              penyebabWafat: (formData.penyebabWafat || '').trim(),
               pelaporAlamatSama: 'false',
+            }
+          : letterCode === 'F.20'
+          ? {
+              ...baseFormData,
+              nama: effectiveName,
+              nik: hidePhoneAndNik ? editingApp?.formData?.nik || '' : resolvedNik,
+              statusPerkawinan: (formData.statusPerkawinan || '').trim(),
+              statusJandaDuda:
+                getF20StatusFromGender(formData.jenisKelamin) ||
+                formData.statusJandaDuda ||
+                '',
             }
           : letterCode === 'F.11' ||
             letterCode === 'F.28' ||
@@ -908,20 +1035,19 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
           ? {
               ...baseFormData,
               nama: effectiveName,
-              nik: resolvedNik,
+              nik: hidePhoneAndNik ? editingApp?.formData?.nik || '' : resolvedNik,
             }
           : letterCode === 'F.22'
           ? {
               ...baseFormData,
               nama: effectiveName,
-              anakAlamat: anakSameAddr
-                ? currentDomisiliFull
-                : (formData.anakAlamat || '').trim(),
+              anakAlamat: currentDomisiliFull,
+              anakAlamatSama: 'true',
             }
           : letterCode === 'F.13'
           ? {
               ...baseFormData,
-              nik: resolvedNik,
+              nik: hidePhoneAndNik ? editingApp?.formData?.nik || '' : resolvedNik,
             }
           : baseFormData;
       const syncedAlamat = formData.alamatDetail?.trim()
@@ -991,8 +1117,12 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
           editingApp.id,
           {
             applicantName: effectiveName,
-            applicantNik: applicantNik.trim() || formData.nik || undefined,
-            applicantPhone: applicantPhone.trim(),
+            applicantNik: hidePhoneAndNik
+              ? editingApp.applicantNik || undefined
+              : applicantNik.trim() || formData.nik || undefined,
+            applicantPhone: hidePhoneAndNik
+              ? editingApp.applicantPhone || ''
+              : applicantPhone.trim(),
             rt,
             rw,
             lingkungan,
@@ -1016,8 +1146,10 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
             letterTitle: currentDef.fullName,
             f13SubType: currentDef.hasF13SubTypes ? f13SubType : undefined,
             applicantName: effectiveName,
-            applicantNik: applicantNik.trim() || formData.nik || undefined,
-            applicantPhone: applicantPhone.trim(),
+            applicantNik: hidePhoneAndNik
+              ? undefined
+              : applicantNik.trim() || formData.nik || undefined,
+            applicantPhone: hidePhoneAndNik ? '' : applicantPhone.trim(),
             rt,
             rw,
             lingkungan,
@@ -1179,7 +1311,11 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                 : 'Identitas & Kontak Pemohon'}
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="sm:col-span-2">
+              <div
+                className={
+                  hidePhoneAndNik ? 'sm:col-span-2 lg:col-span-4' : 'sm:col-span-2'
+                }
+              >
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   {letterCode === 'F.22'
                     ? 'Nama Orang Tua / Wali *'
@@ -1196,45 +1332,53 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
-              <div
-                className={
-                  F11_STYLE_CODES.includes(letterCode) || GROUP_A_CODES.includes(letterCode)
-                    ? 'sm:col-span-1'
-                    : 'sm:col-span-2'
-                }
-              >
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Nomor WhatsApp <span className="font-normal text-slate-400">(Opsional)</span>
-                </label>
-                <input
-                  type="tel"
-                  value={applicantPhone}
-                  onChange={(e) => setApplicantPhone(e.target.value)}
-                  placeholder="08xxxxxxxxxx"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
+              {!hidePhoneAndNik && (
+                <div
+                  className={
+                    F11_STYLE_CODES.includes(letterCode) || GROUP_A_CODES.includes(letterCode)
+                      ? 'sm:col-span-1'
+                      : 'sm:col-span-2'
+                  }
+                >
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Nomor WhatsApp <span className="font-normal text-slate-400">(Opsional)</span>
+                  </label>
+                  <input
+                    type="tel"
+                    value={applicantPhone}
+                    onChange={(e) => setApplicantPhone(e.target.value)}
+                    placeholder="08xxxxxxxxxx"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              )}
               {letterCode === 'F.09' && (
                 <>
-                  <div className="sm:col-span-2 lg:col-span-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        NIK Pelapor *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        inputMode="numeric"
-                        maxLength={16}
-                        value={formData.pelaporNik || ''}
-                        onChange={(e) => {
-                          const val = e.target.value.replace(/[^\d]/g, '');
-                          handleFieldChange('pelaporNik', val);
-                        }}
-                        placeholder="16 digit NIK sesuai E-KTP"
-                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      />
-                    </div>
+                  <div
+                    className={`sm:col-span-2 lg:col-span-4 grid grid-cols-1 ${
+                      hidePhoneAndNik ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+                    } gap-4`}
+                  >
+                    {!hidePhoneAndNik && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          NIK Pelapor *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          inputMode="numeric"
+                          maxLength={16}
+                          value={formData.pelaporNik || ''}
+                          onChange={(e) => {
+                            const val = e.target.value.replace(/[^\d]/g, '');
+                            handleFieldChange('pelaporNik', val);
+                          }}
+                          placeholder="16 digit NIK sesuai E-KTP"
+                          className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                    )}
                     <div>
                       <JenisPekerjaanInput
                         label="Pekerjaan Pelapor"
@@ -1247,14 +1391,33 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
                         Hubungan dengan Almarhum/Almarhumah *
                       </label>
-                      <input
-                        type="text"
+                      <select
                         required
-                        value={formData.hubunganPelapor || ''}
-                        onChange={(e) => handleFieldChange('hubunganPelapor', e.target.value)}
-                        placeholder="Anak Kandung / Istri / Suami"
-                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      />
+                        value={f09OtherValues.hubunganPelapor?.choice || ''}
+                        onChange={(e) =>
+                          handleF09SelectChange('hubunganPelapor', e.target.value)
+                        }
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      >
+                        <option value="">Pilih Hubungan Pelapor</option>
+                        {F09_HUBUNGAN_PELAPOR_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                      {f09OtherValues.hubunganPelapor?.choice === 'Lainnya' && (
+                        <input
+                          type="text"
+                          required
+                          value={f09OtherValues.hubunganPelapor?.custom || ''}
+                          onChange={(e) =>
+                            handleF09CustomChange('hubunganPelapor', e.target.value)
+                          }
+                          placeholder="Sebutkan hubungan dengan almarhum/almarhumah"
+                          className="mt-2 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      )}
                     </div>
                   </div>
                   <div className="sm:col-span-2 lg:col-span-4">
@@ -1418,7 +1581,8 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                   </div>
                 </>
               )}
-              {(F11_STYLE_CODES.includes(letterCode) || GROUP_A_CODES.includes(letterCode)) && (
+              {(F11_STYLE_CODES.includes(letterCode) || GROUP_A_CODES.includes(letterCode)) &&
+                !hidePhoneAndNik && (
                 <div className="sm:col-span-1">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     {letterCode === 'F.28' ? 'NIK Pemilik *' : 'NIK *'}
@@ -2017,6 +2181,41 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                           value={formData[field.key] || ''}
                           onChange={(val) => handleFieldChange(field.key, val)}
                         />
+                      ) : letterCode === 'F.09' &&
+                        (field.key === 'tempatWafat' || field.key === 'penyebabWafat') ? (
+                        <>
+                          <select
+                            required={field.required}
+                            value={f09OtherValues[field.key]?.choice || ''}
+                            onChange={(e) =>
+                              handleF09SelectChange(field.key, e.target.value)
+                            }
+                            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          >
+                            <option value="">Pilih {field.label}</option>
+                            {(field.options || []).map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                          {f09OtherValues[field.key]?.choice === 'Lainnya' && (
+                            <input
+                              type="text"
+                              required={field.required}
+                              value={f09OtherValues[field.key]?.custom || ''}
+                              onChange={(e) =>
+                                handleF09CustomChange(field.key, e.target.value)
+                              }
+                              placeholder={
+                                field.key === 'tempatWafat'
+                                  ? 'Sebutkan tempat meninggal lainnya'
+                                  : 'Sebutkan penyebab meninggal lainnya'
+                              }
+                              className="mt-2 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                            />
+                          )}
+                        </>
                       ) : field.type === 'select' ? (
                         <select
                           required={field.required}
@@ -2077,6 +2276,24 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                         </label>
                       )}
                     </div>
+                    {letterCode === 'F.20' && field.key === 'statusPerkawinan' && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Status Keterangan (Otomatis)
+                        </label>
+                        <input
+                          type="text"
+                          readOnly
+                          value={
+                            getF20StatusFromGender(formData.jenisKelamin) ||
+                            formData.statusJandaDuda ||
+                            ''
+                          }
+                          placeholder="Otomatis dari Jenis Kelamin (DUDA / JANDA)"
+                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-slate-100 text-slate-800 font-bold cursor-not-allowed"
+                        />
+                      </div>
+                    )}
                   </React.Fragment>
                 );
                   })}
@@ -2108,7 +2325,6 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                       'anakNik',
                       'anakJk',
                       'anakTtl',
-                      'anakAlamat',
                       'keperluan',
                     ];
                     const ia = order.indexOf(a.key);
@@ -2133,9 +2349,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                     <div
                       key={`${field.key}-${field.label}`}
                       className={
-                        field.key === 'keperluan' ||
-                        field.key === 'anakAlamat' ||
-                        field.key === 'anakNama'
+                        field.key === 'keperluan' || field.key === 'anakNama'
                           ? 'sm:col-span-2'
                           : ''
                       }
@@ -2144,25 +2358,6 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                         <label className="block text-xs font-semibold text-slate-700">
                           {field.label} {field.required ? '*' : ''}
                         </label>
-                        {field.key === 'anakAlamat' && (
-                          <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer select-none">
-                            <input
-                              type="checkbox"
-                              checked={anakSameAddr}
-                              onChange={(e) => {
-                                const checked = e.target.checked;
-                                setAnakSameAddr(checked);
-                                setFormData((prev) => ({
-                                  ...prev,
-                                  anakAlamatSama: checked ? 'true' : 'false',
-                                  ...(checked ? { anakAlamat: currentDomisiliFull } : {}),
-                                }));
-                              }}
-                              className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
-                            />
-                            <span>Sama dengan alamat Orang Tua / Wali</span>
-                          </label>
-                        )}
                       </div>
                       {field.type === 'select' ? (
                         <select
@@ -2411,7 +2606,7 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
             </div>
             <p className="text-xs text-slate-500 mb-3">
               Pilih file, seret file (<em>Drag &amp; Drop</em>),
-              {isStaffEntry ? ' pindai dokumen lewat fitur Scan Dokumen / Scan Langsung (USB),' : ''}{' '}
+              {isStaffEntry ? ' pindai dokumen lewat fitur Scan Langsung (USB),' : ''}{' '}
               atau ambil foto langsung menggunakan kamera. Seluruh lampiran akan digabung otomatis
               dengan surat siap cetak menjadi 1 file PDF saat diarsipkan ke Google Drive.
             </p>
@@ -2538,36 +2733,25 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                         Kamera
                       </button>
                       {isStaffEntry && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => setScannerTarget(cat)}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100"
-                            title="Pindai dokumen menggunakan kamera pemindai dengan penajaman teks & ekspor PDF A4"
-                          >
-                            <ScanLine className="w-3.5 h-3.5" />
-                            Scan Dokumen
-                          </button>
-                          <button
-                            type="button"
-                            disabled={usbScanningCat !== null}
-                            onClick={() => handleUsbDirectScan(cat)}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100 disabled:opacity-60 disabled:cursor-not-allowed"
-                            title="Pindai langsung dari scanner USB lokal (127.0.0.1:8765)"
-                          >
-                            {usbScanningCat === cat ? (
-                              <>
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                Sedang Memindai...
-                              </>
-                            ) : (
-                              <>
-                                <Usb className="w-3.5 h-3.5" />
-                                Scan Langsung (USB)
-                              </>
-                            )}
-                          </button>
-                        </>
+                        <button
+                          type="button"
+                          disabled={usbScanningCat !== null}
+                          onClick={() => handleUsbDirectScan(cat)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100 disabled:opacity-60 disabled:cursor-not-allowed"
+                          title="Pindai langsung dari scanner USB lokal (127.0.0.1:8765)"
+                        >
+                          {usbScanningCat === cat ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              Sedang Memindai...
+                            </>
+                          ) : (
+                            <>
+                              <Usb className="w-3.5 h-3.5" />
+                              Scan Langsung (USB)
+                            </>
+                          )}
+                        </button>
                       )}
                       {picked && (
                         <>
@@ -2696,30 +2880,34 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
                   >
                     {SIGNATORY_LIST.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {s.label} — {s.name}
+                        {formatSignatoryDropdownLabel(s)}
                       </option>
                     ))}
                   </select>
                 </div>
-                {supervisors.length > 0 && (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Akun Supervisor (Opsional)
-                    </label>
-                    <select
-                      value={assignedSupervisorUsername}
-                      onChange={(e) => setAssignedSupervisorUsername(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    >
-                      <option value="">Otomatis sesuai pejabat</option>
-                      {supervisors.map((sup) => (
-                        <option key={sup.username} value={sup.username}>
-                          {sup.displayName} ({sup.username})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Pejabat Verifikator *
+                  </label>
+                  <select
+                    required={!isResubmit}
+                    value={assignedSupervisorUsername}
+                    onChange={(e) => setAssignedSupervisorUsername(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    <option value="">Pilih Pejabat Verifikator</option>
+                    {activeSupervisorOptions.map((sup) => (
+                      <option key={sup.username} value={sup.username}>
+                        {sup.displayName} ({sup.username})
+                      </option>
+                    ))}
+                  </select>
+                  {activeSupervisorOptions.length === 0 && (
+                    <p className="mt-1 text-[11px] text-amber-700">
+                      Belum ada akun Supervisor aktif. Hubungi Admin untuk menambahkan akun verifikator.
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -2771,14 +2959,6 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
           title={getAttachmentInfo(cameraTarget, letterCode).label}
           onCapture={(file) => handleFilePick(cameraTarget, file)}
           onClose={() => setCameraTarget(null)}
-        />
-      )}
-
-      {scannerTarget && isStaffEntry && (
-        <DocumentScannerModal
-          title={getAttachmentInfo(scannerTarget, letterCode).label}
-          onScanComplete={(file, label) => handleFilePick(scannerTarget, file, label)}
-          onClose={() => setScannerTarget(null)}
         />
       )}
 
